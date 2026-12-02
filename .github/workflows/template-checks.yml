@@ -75,24 +75,42 @@ jobs:
         with:
           version: "latest"
 
-      # The Packer version is part of the key: the binaries are named for the
-      # plugin API version the core expects, so a core upgrade can invalidate
-      # every cached plugin.
+      # Keyed on what the templates require, not on a hash of the files: an
+      # edit to an ISO pin or a comment then leaves the key alone, so most
+      # commits keep their cache. packer plugins required prints the same
+      # three columns whether or not a plugin is installed, so the key does
+      # not depend on what the runner already has.
+      #
+      # The Packer version is in the key because the binaries are named for
+      # the plugin API version the core expects, so a core upgrade can
+      # invalidate all of them. It is also where the restore-keys fallback
+      # stops, for the same reason.
       - name: Compute the cache key
         id: cache-key
-        env:
-          TEMPLATES_HASH: ${{ hashFiles('templates/**/*.pkr.hcl') }}
         run: |
+          requirements="$(
+            for template in templates/*/*/*.pkr.hcl; do
+              [ -e "$template" ] || continue
+              packer plugins required "$(dirname "$template")"
+            done | awk -F'"' '{ printf "%s\"%s\"\n", $1, $2 }' | sort -u
+          )"
+          printf '%s\n' "$requirements"
           version="$(packer version | head -n 1 | tr -cd '0-9.')"
-          printf 'key=packer-plugins-%s-%s-%s\n' \
-            "$RUNNER_OS" "$version" "$TEMPLATES_HASH" >>"$GITHUB_OUTPUT"
+          digest="$(printf '%s\n' "$requirements" | sha256sum | cut -c 1-16)"
+          printf 'prefix=packer-plugins-%s-%s-\n' "$RUNNER_OS" "$version" >>"$GITHUB_OUTPUT"
+          printf 'key=packer-plugins-%s-%s-%s\n' "$RUNNER_OS" "$version" "$digest" >>"$GITHUB_OUTPUT"
 
+      # restore-keys matters most in the case that used to fail: a pin bump
+      # changes the key, and without a fallback that run is cold again. With
+      # one, packer init fetches only the plugin whose constraint the cached
+      # version no longer satisfies.
       - name: Restore or create the plugin cache
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/packer-plugins
           key: ${{ steps.cache-key.outputs.key }}
+          restore-keys: ${{ steps.cache-key.outputs.prefix }}
 
       # Discovered, not listed: the matrix below is the one hand-written list,
       # and the checker job keeps it honest.
@@ -108,17 +126,43 @@ jobs:
             packer init "$directory"
           done
 
-      # An empty directory would cache a hit that teaches the matrix nothing,
-      # and send all twelve jobs back to github.com unnoticed.
-      - name: Verify the cache holds plugins
+      # Two jobs in one, because both need the resolved binary paths, which
+      # only exist once the plugins are installed:
+      #
+      # - A directory the fallback handed over can hold a version nothing
+      #   requires any more, and the save would carry it forward for good, so
+      #   each pin bump would leak another 25-50 MB into the entry. Delete
+      #   what no template resolves to.
+      # - An empty or misplaced directory would otherwise cache a hit that
+      #   teaches the matrix nothing, sending all twelve jobs back to
+      #   github.com unnoticed. A requirement with no binary is the same
+      #   mistake one step earlier.
+      - name: Keep exactly the plugins the templates require
         run: |
-          count=$(find "$PACKER_PLUGIN_PATH" -type f -name 'packer-plugin-*' \
-            -not -name '*_SHA256SUM' | wc -l)
-          printf '%s plugin binaries in %s\n' "$count" "$PACKER_PLUGIN_PATH"
-          [ "$count" -gt 0 ] || {
-            printf 'no plugins were installed; PACKER_PLUGIN_PATH is wrong\n' >&2
+          required="$RUNNER_TEMP/required-plugins"
+          for template in templates/*/*/*.pkr.hcl; do
+            [ -e "$template" ] || continue
+            packer plugins required "$(dirname "$template")"
+          done | awk -F'"' '{ sub(/^ +/, "", $3); print $3 }' | sort -u >"$required"
+
+          if ! [ -s "$required" ] || grep -qvE '^/' "$required"; then
+            printf 'a requirement resolved to no binary:\n' >&2
+            cat "$required" >&2
             exit 1
-          }
+          fi
+
+          while read -r binary; do
+            grep -qxF "$binary" "$required" && continue
+            printf 'removing %s, which no template requires\n' "$binary"
+            rm -f "$binary" "${binary}_SHA256SUM"
+          done < <(find "$PACKER_PLUGIN_PATH" -type f -name 'packer-plugin-*' \
+            -not -name '*_SHA256SUM')
+
+          printf '%s plugin(s) required, %s present\n' \
+            "$(wc -l <"$required")" \
+            "$(find "$PACKER_PLUGIN_PATH" -type f -name 'packer-plugin-*' \
+              -not -name '*_SHA256SUM' | wc -l)"
+          du -sh "$PACKER_PLUGIN_PATH"
 
   packer:
     name: "packer: ${{ matrix.template }}"
