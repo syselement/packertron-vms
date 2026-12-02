@@ -39,8 +39,90 @@ permissions:
   contents: read
 
 jobs:
+  plugins:
+    # Downloads every plugin the templates require, once, into one cache the
+    # matrix below restores.
+    #
+    # Plugin releases are fetched from github.com, which allows 60 anonymous
+    # requests an hour per runner IP and does not read
+    # PACKER_GITHUB_API_TOKEN for a release asset. Runner IPs are shared, so
+    # the budget is often part-spent before the run starts, and twelve
+    # templates initialising in parallel exhausted it repeatedly - a red
+    # build that only a re-run on a different runner cleared.
+    #
+    # On a cache hit nothing is downloaded at all: packer init settles for an
+    # installed plugin that satisfies the constraint and never calls out.
+    name: Packer plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      cache-key: ${{ steps.cache-key.outputs.key }}
+    steps:
+      # Actions are pinned to commits rather than tags; Dependabot keeps them current.
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Set here rather than in the job's env: the runner context is not
+      # available there, and a literal path would be a third copy to drift.
+      # Outside the workspace, so a checkout cannot clean it away.
+      - name: Point Packer at the cached plugin directory
+        run: printf 'PACKER_PLUGIN_PATH=%s\n' "$RUNNER_TEMP/packer-plugins" >>"$GITHUB_ENV"
+
+      - name: Install Packer
+        uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
+        with:
+          version: "latest"
+
+      # The Packer version is part of the key: the binaries are named for the
+      # plugin API version the core expects, so a core upgrade can invalidate
+      # every cached plugin.
+      - name: Compute the cache key
+        id: cache-key
+        env:
+          TEMPLATES_HASH: ${{ hashFiles('templates/**/*.pkr.hcl') }}
+        run: |
+          version="$(packer version | head -n 1 | tr -cd '0-9.')"
+          printf 'key=packer-plugins-%s-%s-%s\n' \
+            "$RUNNER_OS" "$version" "$TEMPLATES_HASH" >>"$GITHUB_OUTPUT"
+
+      - name: Restore or create the plugin cache
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/packer-plugins
+          key: ${{ steps.cache-key.outputs.key }}
+
+      # Discovered, not listed: the matrix below is the one hand-written list,
+      # and the checker job keeps it honest.
+      - name: Install every plugin the templates require
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for template in templates/*/*/*.pkr.hcl; do
+            [ -e "$template" ] || continue
+            directory="$(dirname "$template")"
+            printf '== %s\n' "$directory"
+            packer init "$directory"
+          done
+
+      # An empty directory would cache a hit that teaches the matrix nothing,
+      # and send all twelve jobs back to github.com unnoticed.
+      - name: Verify the cache holds plugins
+        run: |
+          count=$(find "$PACKER_PLUGIN_PATH" -type f -name 'packer-plugin-*' \
+            -not -name '*_SHA256SUM' | wc -l)
+          printf '%s plugin binaries in %s\n' "$count" "$PACKER_PLUGIN_PATH"
+          [ "$count" -gt 0 ] || {
+            printf 'no plugins were installed; PACKER_PLUGIN_PATH is wrong\n' >&2
+            exit 1
+          }
+
   packer:
     name: "packer: ${{ matrix.template }}"
+    needs: plugins
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -63,20 +145,31 @@ jobs:
           - vmware/win-srv-2025
 
     steps:
-      # Actions are pinned to commits rather than tags; Dependabot keeps them current.
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Point Packer at the cached plugin directory
+        run: printf 'PACKER_PLUGIN_PATH=%s\n' "$RUNNER_TEMP/packer-plugins" >>"$GITHUB_ENV"
 
       - name: Install Packer
         uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
         with:
           version: "latest"
 
-      # A third-party plugin (rgl/windows-update) is fetched through the GitHub
-      # API, which allows 60 unauthenticated requests an hour per runner IP.
-      # The job's read-only token lifts that; only this step sees it.
+      # Restore only: the plugins job owns the cache, and twelve jobs writing
+      # one key would be eleven wasted uploads.
+      - name: Restore the plugin cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/packer-plugins
+          key: ${{ needs.plugins.outputs.cache-key }}
+
+      # A hit makes this offline. A miss - a cache evicted mid-run, or a
+      # context that cannot write one - falls back to downloading, so the
+      # token stays for the one request it does cover, the API call that
+      # resolves a version.
       - name: Install plugins
         working-directory: templates/${{ matrix.template }}
         env:
@@ -280,6 +373,7 @@ jobs:
     name: Template checks complete
     if: always()
     needs:
+      - plugins
       - packer
       - cloud-init
       - opentofu
