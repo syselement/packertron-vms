@@ -24,7 +24,7 @@ packer {
     }
     # Pinned exactly: third-party, and it runs as SYSTEM on the build VM.
     windows-update = {
-      version = "0.18.5"
+      version = "0.18.6"
       source  = "github.com/rgl/windows-update"
     }
   }
