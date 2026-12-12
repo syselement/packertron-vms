@@ -1,3 +1,12 @@
+## [1.0.6](https://github.com/syselement/packertron-vms/compare/v1.0.5...v1.0.6) (2026-12-12)
+
+
+### Bug Fixes
+
+* adjust mouse speed setting ([644f0c9](https://github.com/syselement/packertron-vms/commit/644f0c9cff24e3da568ec1f77759c58a556c386b))
+
+
+
 ## [1.0.5](https://github.com/syselement/packertron-vms/compare/v1.0.4...v1.0.5) (2026-11-17)
 
 
