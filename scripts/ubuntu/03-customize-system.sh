@@ -1434,7 +1434,7 @@ set_gsetting org.gnome.settings-daemon.plugins.color night-light-temperature "ui
 
 # Mouse
 set_gsetting org.gnome.desktop.peripherals.mouse accel-profile "'default'"
-set_gsetting org.gnome.desktop.peripherals.mouse speed "-0.3"
+set_gsetting org.gnome.desktop.peripherals.mouse speed "-0.14"
 
 # Sound
 set_gsetting org.gnome.desktop.sound allow-volume-above-100-percent "true"
