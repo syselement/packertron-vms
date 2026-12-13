@@ -160,7 +160,7 @@ check_vmware_manual() {
         printf '   MANUAL  %-18s %s\n' vmware \
             "install VMware Workstation Pro: https://support.broadcom.com/group/ecx/free-downloads"
     fi
-    if have vagrant && vagrant plugin list 2>/dev/null | grep -q vagrant-vmware-desktop; then
+    if have vagrant && grep -q vagrant-vmware-desktop < <(vagrant plugin list 2>/dev/null); then
         printf '   ok      %-18s %s\n' vagrant-plugin "vagrant-vmware-desktop installed"
     else
         printf '   MANUAL  %-18s %s\n' vagrant-plugin \

@@ -135,8 +135,11 @@ readonly -a COMMON_PACKAGES=(
     zsh
 )
 
+# rdap entered Ubuntu after 24.04; rustnet comes only from its PPA, so both
+# are installed with an availability check rather than a hard failure.
 readonly -a RELEASE_OPTIONAL_PACKAGES=(
     rdap
+    rustnet
 )
 
 # From the HashiCorp and OpenTofu repositories, which are configured on amd64
@@ -154,10 +157,22 @@ readonly -a KUBERNETES_APT_PACKAGES=(
 readonly -a HOMEBREW_PACKAGES=(
     actionlint
     derailed/k9s/k9s
+    diskwatch
     gitleaks
     markdownlint-cli2
+    netwatch
     nklmilojevic/sofka/sofka
+    syswatch
     zizmor
+)
+
+# Homebrew installs into a prefix TARGET_USER owns, which is deliberately not
+# on sudo's secure_path, so "sudo diskwatch" cannot find the binary. These are
+# linked into LOCAL_BIN_DIR, which is on it.
+readonly -a HOMEBREW_LINKED_TOOLS=(
+    diskwatch
+    netwatch
+    syswatch
 )
 
 readonly -a DESKTOP_PACKAGES=(
@@ -995,7 +1010,7 @@ install_flatpak_package_array() {
 
     command -v flatpak >/dev/null 2>&1 || die "flatpak is required to install ${description}"
 
-    flatpak remotes --system --columns=name | grep -qx flathub || die "system-wide Flathub remote is not configured"
+    grep -qx flathub < <(flatpak remotes --system --columns=name) || die "system-wide Flathub remote is not configured"
 
     if ((${#packages[@]} == 0)); then
         info "${description}: no packages requested, skipping"
@@ -1881,7 +1896,7 @@ configure_flathub() (
     flatpak remote-add --system --if-not-exists flathub "$remote_url"
     flatpak remote-modify --system --enable flathub
 
-    flatpak remotes --system --columns=name | grep -qx flathub ||
+    grep -qx flathub < <(flatpak remotes --system --columns=name) ||
         die "Flathub remote configuration could not be verified"
 
     ok "Flathub system remote configured"
@@ -2947,6 +2962,50 @@ install_homebrew_package_array() {
     done
 }
 
+# sudo resolves commands against secure_path, which does not include the
+# Homebrew prefix, so "sudo diskwatch" reports command not found even though
+# the tool is installed. Link the three into LOCAL_BIN_DIR, which is on that
+# path and on every normal PATH as well.
+#
+# A symlink rather than a copy: brew upgrade replaces the binary in place, and
+# a copy would quietly keep running the version installed here.
+#
+# Only diskwatch genuinely needs root, to read SMART through smartctl.
+# syswatch is read-only and never needs it, and netwatch needs privileges only
+# to capture packets. Upstream's setcap recipe for netwatch is deliberately
+# not used: it would put cap_net_raw on a binary inside a prefix TARGET_USER
+# can rewrite, and upstream itself warns that any reinstall clears the
+# capabilities. Reaching these through sudo instead means root executes a
+# user-writable binary, which is acceptable only because TARGET_USER already
+# holds sudo; on a multi-user node, install them outside the Homebrew prefix.
+link_homebrew_tools_for_sudo() {
+    local link target tool
+
+    install -d -m 0755 "$LOCAL_BIN_DIR"
+
+    for tool in "${HOMEBREW_LINKED_TOOLS[@]}"; do
+        target="${HOMEBREW_PREFIX}/bin/${tool}"
+        link="${LOCAL_BIN_DIR}/${tool}"
+
+        if [[ ! -x "$target" ]]; then
+            info "${tool} is not installed through Homebrew; skipping its link"
+            continue
+        fi
+        if [[ -e "$link" && ! -L "$link" ]]; then
+            warn "refusing to replace ${link}: it is not a symlink"
+            continue
+        fi
+        if [[ "$(readlink -- "$link" 2>/dev/null || true)" == "$target" ]]; then
+            info "${tool} already reachable as ${link}"
+            continue
+        fi
+
+        ln -sfn -- "$target" "$link" ||
+            die "failed linking ${tool} into ${LOCAL_BIN_DIR}"
+        ok "linked ${tool} into ${LOCAL_BIN_DIR}"
+    done
+}
+
 # -----------------------------------------------------------------------------
 # Manual post-install instructions
 # -----------------------------------------------------------------------------
@@ -3208,6 +3267,7 @@ main() {
     apt_transaction_begin
     info "ensuring common repositories"
     ensure_fastfetch_ppa
+    ensure_rustnet_ppa
     apply_repository_setup ensure_docker_ctop_repository
     apply_repository_setup ensure_github_cli_repository
     apply_repository_setup ensure_hashicorp_repository
@@ -3296,6 +3356,7 @@ main() {
     configure_git_for_user "$USER_NAME"
     install_homebrew_for_user
     install_homebrew_package_array "managed" "${HOMEBREW_PACKAGES[@]}"
+    link_homebrew_tools_for_sudo
     ok "common user tools and shell configuration completed"
 
     section "Desktop Configuration"

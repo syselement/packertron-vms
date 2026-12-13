@@ -361,8 +361,8 @@ check_docker_package_conflicts() {
     local -a conflicts=()
 
     for package in "${DOCKER_CONFLICT_PACKAGES[@]}"; do
-        if dpkg-query -W -f='${Status}' "$package" 2>/dev/null |
-            grep -Fqx 'install ok installed'; then
+        if grep -Fqx 'install ok installed' \
+            < <(dpkg-query -W -f='${Status}' "$package" 2>/dev/null); then
             conflicts+=("$package")
         fi
     done
