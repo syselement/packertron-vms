@@ -1,3 +1,17 @@
+# [1.2.0](https://github.com/syselement/packertron-vms/compare/v1.1.1...v1.2.0) (2026-12-13)
+
+
+### Bug Fixes
+
+* **ubuntu:** pin Microsoft's 2025 signing key beside the old one ([e2d2dcf](https://github.com/syselement/packertron-vms/commit/e2d2dcfc09e8a983fab91b168922540bede84b35))
+
+
+### Features
+
+* **ubuntu:** pin every repository signing key, in one shared table ([5963239](https://github.com/syselement/packertron-vms/commit/5963239f704a4706c406741e5068a3d5791a3dc4))
+
+
+
 ## [1.1.1](https://github.com/syselement/packertron-vms/compare/v1.1.0...v1.1.1) (2026-12-13)
 
 
