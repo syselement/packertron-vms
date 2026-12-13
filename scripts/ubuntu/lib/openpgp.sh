@@ -39,7 +39,13 @@ declare -grA OPENPGP_FINGERPRINTS=(
     ["github-cli"]="2C6106201985B60E6C7AC87323F3D4EA75716059 7F38BBB59D064DBCB3D84D725612B36462313325"
     ["hashicorp"]="D55C0D1AC78A8D8126CB631CFC9CA96ACA026560"
     ["helm"]="DDF78C3E6EBB2D2CC223C95C62BA89D07698DBC6"
-    ["microsoft"]="BC528686B50D79E339D3721CEB3E94ADBE1229CF"
+    # Microsoft publishes these as two files rather than one keyring. BE1229CF
+    # signs the repositories that already existed, including the VS Code one
+    # 02 configures, and carries SHA1 signatures; F748182B replaced it for
+    # newly-created repositories in spring 2025, so a release that refuses
+    # SHA1 can still be supported. Both are current and documented upstream,
+    # so both are accepted and whichever key the fetched file carries passes.
+    ["microsoft"]="BC528686B50D79E339D3721CEB3E94ADBE1229CF AA86F75E427A19DD33346403EE4D7792F748182B"
     ["mkvtoolnix"]="D9199745B0545F2E8197062B0F92290A445B9007"
     ["mullvad"]="A1198702FC3E0A09A9AE5B75D5A1D4F266DE8DDF"
     ["opentofu-archive"]="E3E6E43D84CB852EADB0051D0C0AF313E5FD9F80"

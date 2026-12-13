@@ -134,6 +134,58 @@ validated_vendors() {
   [[ "$output" == *"standalone"* ]]
 }
 
+@test "Microsoft pins both the pre-2025 key and the SHA1-free replacement" {
+  # BE1229CF signs the repositories that already existed, including the VS
+  # Code one 02 configures; F748182B replaced it for new repositories in
+  # spring 2025. Both are current and documented at packages.microsoft.com.
+  [[ "${OPENPGP_FINGERPRINTS[microsoft]}" == *"BC528686B50D79E339D3721CEB3E94ADBE1229CF"* ]]
+  [[ "${OPENPGP_FINGERPRINTS[microsoft]}" == *"AA86F75E427A19DD33346403EE4D7792F748182B"* ]]
+}
+
+# The weekly drift check lives in scripts/check-pins.sh, which has no suite of
+# its own: check-templates.sh discovers suites as scripts/*/tests. It is
+# covered here because it reads this table and has to agree with the validator
+# about what counts as trusted.
+@test "a pinned key that is not currently served is not reported as drift" {
+  # This is the bug the Microsoft pin exposed: comparing the pinned set with
+  # the served set reported "behind" whenever more was pinned than served,
+  # which is every rotation overlap, so the weekly issue would never clear.
+  source "$BATS_TEST_DIRNAME/../../check-pins.sh"
+
+  # Only the old key served, both pinned: a normal overlap, so nothing to do.
+  run unpinned_served_keys microsoft "BC528686B50D79E339D3721CEB3E94ADBE1229CF"
+  [[ "$output" == "" ]]
+
+  # Only the new key served: equally fine.
+  run unpinned_served_keys microsoft "AA86F75E427A19DD33346403EE4D7792F748182B"
+  [[ "$output" == "" ]]
+
+  # Both at once, as microsoft-rolling.asc may eventually carry them.
+  run unpinned_served_keys microsoft \
+    "BC528686B50D79E339D3721CEB3E94ADBE1229CF" \
+    "AA86F75E427A19DD33346403EE4D7792F748182B"
+  [[ "$output" == "" ]]
+}
+
+@test "a served key nothing pins is reported, whatever its case" {
+  source "$BATS_TEST_DIRNAME/../../check-pins.sh"
+
+  # msopentech is a real Microsoft key, but not one this project trusts.
+  run unpinned_served_keys microsoft "52E16F86FEE04B979B07E28DB02C46DF417A0893"
+  [[ "$output" == "52E16F86" ]]
+
+  # gpg is asked for uppercase, but a lowercase fingerprint must not read as
+  # an unknown key just because of its case.
+  run unpinned_served_keys microsoft "bc528686b50d79e339d3721ceb3e94adbe1229cf"
+  [[ "$output" == "" ]]
+
+  # One known and one unknown: only the unknown one is reported.
+  run unpinned_served_keys microsoft \
+    "BC528686B50D79E339D3721CEB3E94ADBE1229CF" \
+    "52E16F86FEE04B979B07E28DB02C46DF417A0893"
+  [[ "$output" == "52E16F86" ]]
+}
+
 @test "a rotation overlap accepts both the old and the new key" {
   local gnupg_home="$BATS_TEST_TMPDIR/gnupg"
   local keyring="$BATS_TEST_TMPDIR/one.gpg"

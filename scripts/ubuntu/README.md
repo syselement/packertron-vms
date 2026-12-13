@@ -279,6 +279,8 @@ bats scripts/ubuntu/tests/openpgp.bats
 
 Keep **both** fingerprints on the line while the vendor is signing with either. Several fingerprints separated by spaces are all accepted, so a rotation needs no downtime and no coordination - drop the old one once the vendor has stopped using it.
 
+A fingerprint that is pinned but not currently served is **not** drift, and is not reported as such: that is what an overlap looks like, and what a vendor serving one key per file looks like when more than one is pinned. `microsoft` is the live example - Microsoft publishes [`microsoft.asc`](https://packages.microsoft.com/keys/) (`BE1229CF`, signing the repositories that already existed, including the VS Code one) and `microsoft-2025.asc` (`F748182B`, for repositories created from spring 2025, where SHA1 is refused) as separate files, so both are pinned and whichever one is fetched passes. Only a *served* key that nothing pins needs attention, because that is the one a provisioning run would refuse.
+
 Two rules worth keeping:
 
 - **Never copy the new fingerprint out of the issue.** The issue reports what the key *is*, which is the same value an attacker who swapped the key would produce. Read it from the vendor, and treat an unannounced rotation as suspicious until the vendor confirms it.
