@@ -1,3 +1,17 @@
+# [1.1.0](https://github.com/syselement/packertron-vms/compare/v1.0.6...v1.1.0) (2026-12-13)
+
+
+### Bug Fixes
+
+* **proxmox:** make stage-isos dry-run reach the node, and add --prune ([9f2725b](https://github.com/syselement/packertron-vms/commit/9f2725b1d9b3b49c9702a78a8d3086724768583b))
+
+
+### Features
+
+* **ubuntu:** add rustnet and the netwatchlabs TUIs ([8d9f86a](https://github.com/syselement/packertron-vms/commit/8d9f86abad09bbf74184c489359bbd870a14b8c3))
+
+
+
 ## [1.0.6](https://github.com/syselement/packertron-vms/compare/v1.0.5...v1.0.6) (2026-12-12)
 
 
