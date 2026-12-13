@@ -88,3 +88,55 @@ termix_releases_json() {
     done
     printf '\n]\n'
 }
+
+# One page of the GitHub releases listing, as install_obsidian reads it.
+#
+# Each argument is one release, newest first. A bare "<tag>" carries the amd64
+# Debian package under the name upstream uses today; these may follow it,
+# comma separated:
+#
+#   draft        mark the release a draft
+#   prerelease   mark the release a prerelease
+#   apk          carry only an Android .apk, as the mobile-only releases do
+#   legacy       name the package obsidian-<version>-amd64.deb, the form
+#                upstream used until 1.6.x
+obsidian_releases_json() {
+    local base="https://github.com/obsidianmd/obsidian-releases/releases/download"
+    local draft field name prerelease separator="" spec tag version
+    local -a fields
+
+    printf '[\n'
+    for spec in "$@"; do
+        IFS=',' read -r -a fields <<<"$spec"
+        tag="${fields[0]}"
+        version="${tag#v}"
+        draft="false"
+        prerelease="false"
+        name="obsidian_${version}_amd64.deb"
+
+        for field in "${fields[@]:1}"; do
+            case "$field" in
+                draft) draft="true" ;;
+                prerelease) prerelease="true" ;;
+                apk) name="Obsidian-${version}.apk" ;;
+                legacy) name="obsidian-${version}-amd64.deb" ;;
+                *)
+                    printf 'unknown release field: %s\n' "$field" >&2
+                    return 2
+                    ;;
+            esac
+        done
+
+        printf '%s  {\n' "$separator"
+        printf '    "tag_name": "%s",\n' "$tag"
+        printf '    "draft": %s,\n    "prerelease": %s,\n' "$draft" "$prerelease"
+        printf '    "assets": [\n      {\n'
+        printf '        "name": "%s",\n' "$name"
+        printf '        "browser_download_url": "%s/%s/%s",\n' "$base" "$tag" "$name"
+        printf '        "digest": "sha256:test"\n'
+        printf '      }\n    ]\n'
+        printf '  }'
+        separator=$',\n'
+    done
+    printf '\n]\n'
+}
