@@ -1,3 +1,12 @@
+## [1.1.1](https://github.com/syselement/packertron-vms/compare/v1.1.0...v1.1.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **ubuntu:** page the Obsidian release lookup ([5066f92](https://github.com/syselement/packertron-vms/commit/5066f9245fefb6a93b2d37bc51ec7c72548d8b83))
+
+
+
 # [1.1.0](https://github.com/syselement/packertron-vms/compare/v1.0.6...v1.1.0) (2026-12-13)
 
 
