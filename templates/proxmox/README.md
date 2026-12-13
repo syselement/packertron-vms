@@ -54,7 +54,12 @@ Each template builds from an ISO already on the node (`iso_file`), named as its 
 scripts/proxmox/stage-isos.sh --node root@pve02 --dry-run   # what it would fetch
 scripts/proxmox/stage-isos.sh --node root@pve02             # every template
 scripts/proxmox/stage-isos.sh --node root@pve02 win-11      # one
+scripts/proxmox/stage-isos.sh --node root@pve02 --prune     # and delete superseded ISOs
 ```
+
+A dry run asks the node too, so it reports what is already staged rather than guessing, and fails if the node does not answer.
+
+`--prune` deletes, so preview it with `--dry-run` first. It removes an ISO only when all three hold: the name matches the family glob of an ISO some template pins, built by wildcarding the last run of dotted digits (`kali-linux-2026.3-installer-amd64.iso` gives `kali-linux-*-installer-amd64.iso`); no template pins that name any more; and no guest still has it attached. Two pinned releases of one product therefore survive each other, an unrelated ISO on the storage is never a candidate, and a Windows ISO is effectively never pruned because its build number does not wildcard safely. A template that failed to stage stops the prune, since its ISO would be missing from the keep list.
 
 A file that is already there and fails its check is reported, never overwritten. To have Packer download and check the ISO itself instead, pass `-var 'iso_file='`: it then stores the file under a SHA1 of the URL, and `iso_download_pve`, which would keep the name, needs `Sys.AccessNetwork` - a wider privilege than building a template should require.
 

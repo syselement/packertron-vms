@@ -168,6 +168,35 @@ write_template() {
     ! grep -q '\.iso$' "$CURL_LOG"
 }
 
+@test "a dry run reaches the node and reports what is already staged there" {
+    # It used to answer from here and never open the connection, so every
+    # node name produced the same "would stage" list, reachable or not.
+    mkdir -p "$PACKERTRON_ISO_DIR"
+    cp "$FIXTURES/windows.iso" "$PACKERTRON_ISO_DIR/windows.iso"
+
+    run "$SCRIPT" --node root@pve02 --dry-run windows
+
+    [[ "$status" -eq 0 ]]
+    [[ "$(<"$SSH_LOG")" == "root@pve02" ]]
+    [[ "$output" == *"already staged, checksum matches"* ]]
+    [[ "$output" != *"would stage"* ]]
+    ! grep -q 'windows.iso' "$CURL_LOG" 2>/dev/null
+}
+
+@test "a dry run against a node that does not answer fails" {
+    cat >"$STUBS/ssh" <<'STUB'
+#!/usr/bin/env bash
+printf 'ssh: Could not resolve hostname nosuchnode\n' >&2
+exit 255
+STUB
+    chmod +x "$STUBS/ssh"
+
+    run "$SCRIPT" --node root@nosuchnode --dry-run windows
+
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"1 template(s) not staged"* ]]
+}
+
 @test "an unknown template is an error" {
     run "$SCRIPT" nonexistent
 
@@ -181,4 +210,109 @@ write_template() {
     [[ "$status" -eq 0 ]]
     [[ "$(<"$SSH_LOG")" == "root@pve02" ]]
     [[ "$(<"$PACKERTRON_ISO_DIR/linux.iso")" == "linux installer" ]]
+}
+
+# --- pruning ---------------------------------------------------------------
+#
+# The fixture templates in setup() pin unversioned names, which yield no
+# family glob at all. These pin two releases of one product instead, so the
+# keep list is what has to tell a superseded ISO from a sibling that is still
+# pinned.
+
+prune_fixture() {
+    export PACKERTRON_PVE_CONFIG_DIR="$BATS_TEST_TMPDIR/pve"
+    rm -rf "$PACKERTRON_TEMPLATES_DIR"
+    mkdir -p "$PACKERTRON_TEMPLATES_DIR" "$PACKERTRON_ISO_DIR" "$PACKERTRON_PVE_CONFIG_DIR"
+
+    local name
+    for name in distro-9.2-amd64.iso distro-10.1-amd64.iso; do
+        cp "$FIXTURES/linux.iso" "$PACKERTRON_ISO_DIR/$name"
+    done
+    write_template distro-a 'local:iso/distro-9.2-amd64.iso' \
+        'https://example.invalid/distro-9.2-amd64.iso' "sha256:${LINUX_SHA}"
+    write_template distro-b 'local:iso/distro-10.1-amd64.iso' \
+        'https://example.invalid/distro-10.1-amd64.iso' "sha256:${LINUX_SHA}"
+}
+
+@test "prune removes a superseded ISO of a product a template pins" {
+    prune_fixture
+    printf 'old\n' >"$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso"
+
+    run "$SCRIPT" --node root@pve02 --prune
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"removed distro-9.1-amd64.iso"* ]]
+    [[ ! -e "$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso" ]]
+}
+
+@test "prune keeps every release the templates still pin" {
+    prune_fixture
+
+    run "$SCRIPT" --node root@pve02 --prune
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"nothing superseded to remove"* ]]
+    [[ -e "$PACKERTRON_ISO_DIR/distro-9.2-amd64.iso" ]]
+    [[ -e "$PACKERTRON_ISO_DIR/distro-10.1-amd64.iso" ]]
+}
+
+@test "prune leaves an ISO no template's family glob matches" {
+    prune_fixture
+    printf 'mine\n' >"$PACKERTRON_ISO_DIR/rescuezilla-2.6.2-64bit.resolute.iso"
+    printf 'packer\n' >"$PACKERTRON_ISO_DIR/packer1678412588.iso"
+
+    run "$SCRIPT" --node root@pve02 --prune
+
+    [[ "$status" -eq 0 ]]
+    [[ "$(<"$PACKERTRON_ISO_DIR/rescuezilla-2.6.2-64bit.resolute.iso")" == "mine" ]]
+    [[ "$(<"$PACKERTRON_ISO_DIR/packer1678412588.iso")" == "packer" ]]
+}
+
+@test "prune leaves a superseded ISO a guest still has attached" {
+    prune_fixture
+    printf 'old\n' >"$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso"
+    printf 'ide2: local:iso/distro-9.1-amd64.iso,media=cdrom\n' \
+        >"$PACKERTRON_PVE_CONFIG_DIR/101.conf"
+
+    run "$SCRIPT" --node root@pve02 --prune
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"a guest still has it attached"* ]]
+    [[ -e "$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso" ]]
+}
+
+@test "a dry-run prune deletes nothing" {
+    prune_fixture
+    printf 'old\n' >"$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso"
+
+    run "$SCRIPT" --node root@pve02 --prune --dry-run
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"would remove distro-9.1-amd64.iso"* ]]
+    [[ -e "$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso" ]]
+}
+
+@test "nothing is removed without --prune" {
+    prune_fixture
+    printf 'old\n' >"$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso"
+
+    run "$SCRIPT" --node root@pve02
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" != *"remove"* ]]
+    [[ -e "$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso" ]]
+}
+
+@test "a template that failed to stage stops the prune" {
+    # A template that did not parse leaves its ISO out of the keep list, and
+    # the prune would then delete a file that is still pinned.
+    prune_fixture
+    printf 'tampered\n' >"$PACKERTRON_ISO_DIR/distro-9.2-amd64.iso"
+    printf 'old\n' >"$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso"
+
+    run "$SCRIPT" --node root@pve02 --prune
+
+    [[ "$status" -ne 0 ]]
+    [[ "$output" != *"remove"* ]]
+    [[ -e "$PACKERTRON_ISO_DIR/distro-9.1-amd64.iso" ]]
 }

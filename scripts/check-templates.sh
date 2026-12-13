@@ -529,12 +529,12 @@ check_ubuntu() {
     else
         fail "scripts/ubuntu: bash -n"
     fi
-    if (cd "$dir" && shellcheck -x ./*.sh ./lib/*.sh ./firstboot/*.sh); then
+    if (cd "$dir" && shellcheck -x ./*.sh ./lib/*.sh ./firstboot/*.sh ./tests/*.bash); then
         pass "shellcheck"
     else
         fail "scripts/ubuntu: shellcheck"
     fi
-    if (cd "$dir" && shfmt -d -i 4 -ci ./*.sh ./lib/*.sh ./firstboot/*.sh); then
+    if (cd "$dir" && shfmt -d -i 4 -ci ./*.sh ./lib/*.sh ./firstboot/*.sh ./tests/*.bash); then
         pass "shfmt"
     else
         fail "scripts/ubuntu: shfmt (run: shfmt -w -i 4 -ci on the files above)"

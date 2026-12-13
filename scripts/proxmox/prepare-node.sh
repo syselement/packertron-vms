@@ -139,11 +139,14 @@ ensure_user() {
 acl_present() {
     local path="$1" user="$2" role="$3"
 
+    # The last filter reads all of its input rather than using grep -q: ending
+    # a pipeline with -q lets grep exit on the first match, and pipefail then
+    # reports the SIGPIPE that kills pve_get instead of the match.
     pve_get /access/acl |
         grep -o '{[^{}]*}' |
         grep -F "\"path\":\"${path}\"" |
         grep -F "\"ugid\":\"${user}\"" |
-        grep -qF "\"roleid\":\"${role}\""
+        grep -F "\"roleid\":\"${role}\"" >/dev/null
 }
 
 ensure_acl() {

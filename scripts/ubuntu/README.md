@@ -129,6 +129,8 @@ Installs common user tooling on both variants and applies the Desktop layer only
   - Emote
   - `cv4pve-vdi` and `virt-viewer` (Desktop only): a Proxmox VE VDI client and the `remote-viewer` it opens SPICE and VNC consoles with, started with `vdi`
   - GitHub CLI (`gh`) from GitHub's own APT repository, on both variants, with `gh auth login` left to the manual steps
+  - `rustnet` from the `ppa:domcyrus/rustnet` PPA, on both variants; it captures packets, so run it as `sudo rustnet` - no capabilities are granted to the binary
+  - `diskwatch`, `netwatch` and `syswatch` through Homebrew, on both variants, symlinked into `/usr/local/bin` so `sudo` can find them - see [privileges](#netwatchlabs-tui-privileges)
   - `tldr` via `pipx`
   - JetBrainsMono Nerd Font
 - applies GNOME settings only on Desktop
@@ -222,6 +224,20 @@ Pinning one revision keeps a single run coherent, but on its own it also means a
 - a pinned commit that has disappeared entirely (force-push, GC) re-pins immediately.
 
 To reset the state by hand, delete `/var/lib/packertron-bootstrap/revision` and `.../attempts`.
+
+---
+
+## netwatchlabs TUI privileges
+
+`diskwatch`, `netwatch` and `syswatch` come from Homebrew, whose prefix is owned by the target user and is therefore absent from `sudo`'s `secure_path`: `sudo diskwatch` reports `command not found` even though the tool is installed. `03-customize-system.sh` symlinks all three into `/usr/local/bin`, which is on that path, so the plain command works with and without `sudo`.
+
+| Tool | Unprivileged | Needs root |
+| --- | --- | --- |
+| `syswatch` | everything | nothing |
+| `diskwatch` | everything except SMART | SMART attribute tables, through `smartmontools` |
+| `netwatch` | interfaces, connections, config | packet capture and eBPF process attribution |
+
+`netwatch` prints a `setcap` recipe when capture is unavailable. Do not run it as shown: it grants `cap_net_raw,cap_bpf,cap_perfmon` to a binary inside the Homebrew prefix, which the unprivileged user can rewrite, and upstream warns that any reinstall clears the capabilities again. Use `sudo netwatch`, or install a root-owned copy outside the prefix first.
 
 ---
 

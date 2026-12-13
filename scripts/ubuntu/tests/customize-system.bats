@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+load helpers
+
 setup() {
   CUSTOMIZE_SCRIPT="$BATS_TEST_DIRNAME/../03-customize-system.sh"
 
@@ -20,6 +22,10 @@ setup() {
 
   ok() {
     printf 'OK: %s\n' "$*"
+  }
+
+  warn() {
+    printf 'WARN: %s\n' "$*"
   }
 }
 
@@ -219,8 +225,16 @@ setup() {
   [[ " ${IAC_APT_PACKAGES[*]} " == " packer tofu " ]]
   [[ " ${COMMON_PACKAGES[*]} " == *" syncthing "* ]]
   [[ " ${COMMON_PACKAGES[*]} " == *" tailscale "* ]]
+  # The netwatchlabs TUIs are all in homebrew-core with an x86_64_linux
+  # bottle, so they are formulae rather than taps.
+  for tool in diskwatch netwatch syswatch; do
+    [[ " ${HOMEBREW_PACKAGES[*]} " == *" ${tool} "* ]]
+  done
   [[ " ${COMMON_PACKAGES[*]} " != *" rdap "* ]]
   [[ " ${RELEASE_OPTIONAL_PACKAGES[*]} " == *" rdap "* ]]
+  # rustnet comes only from a PPA, so it is availability-checked too.
+  [[ " ${COMMON_PACKAGES[*]} " != *" rustnet "* ]]
+  [[ " ${RELEASE_OPTIONAL_PACKAGES[*]} " == *" rustnet "* ]]
   [[ " ${DESKTOP_PACKAGES[*]} " == *" claude-desktop "* ]]
   [[ " ${DESKTOP_PACKAGES[*]} " == *" meld "* ]]
   [[ " ${DESKTOP_PACKAGES[*]} " == *" mkvtoolnix "* ]]
@@ -603,12 +617,7 @@ KUBECTL
 @test "wallpaper preparation uses the script-local asset without repository synchronization" {
   local source_file="$BATS_TEST_DIRNAME/../ubuntu-wallpaper.png"
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
-
-  mkdir -p "$TARGET_HOME"
+  use_target_user
 
   git() {
     printf 'unexpected wallpaper repository synchronization\n' >&2
@@ -789,11 +798,7 @@ FAKE_GSETTINGS
   local validation_record="$BATS_TEST_TMPDIR/extension-validation"
   local uuid="test-extension@example.com"
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
-  mkdir -p "$TARGET_HOME"
+  use_target_user
 
   command() {
     if [[ "$1" == "-v" ]]; then
@@ -883,10 +888,7 @@ FAKE_GSETTINGS
   local schema_dir
   local compile_record="$BATS_TEST_TMPDIR/schema-compile.log"
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   schema_dir="$TARGET_HOME/.local/share/gnome-shell/extensions/$uuid/schemas"
 
   mkdir -p "$schema_dir"
@@ -917,10 +919,7 @@ FAKE_GSETTINGS
 }
 
 @test "failed GNOME extension download does not invoke the target installer" {
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   mkdir -p "$TARGET_HOME/.local/share/gnome-shell/extensions/test-extension@example.com"
   printf 'preserve me\n' >"$TARGET_HOME/.local/share/gnome-shell/extensions/test-extension@example.com/local-state"
 
@@ -1017,9 +1016,6 @@ FAKE_GSETTINGS
 
 @test "unavailable packages are summarised as a warning, not just an info line" {
   VERSION_ID="24.04"
-  warn() {
-    printf 'WARN: %s\n' "$*"
-  }
   apt-cache() {
     [[ "$2" != "hardinfo2" ]]
   }
@@ -1038,9 +1034,6 @@ FAKE_GSETTINGS
   # DESKTOP_PACKAGES is shared across releases, so a package that entered
   # Ubuntu after 24.04 must not abort the entire customization run.
   VERSION_ID="24.04"
-  warn() {
-    printf 'WARN: %s\n' "$*"
-  }
   apt-cache() {
     return 1
   }
@@ -1070,6 +1063,69 @@ FAKE_GSETTINGS
   install_available_package_array "release-optional" rdap
 
   [[ "$(<"$install_record")" == "release-optional rdap" ]]
+}
+
+@test "RustNet PPA is added on every series upstream builds for" {
+  # Upstream builds 22.04, 24.04 and 26.04 only, because the crate needs rustc
+  # 1.88. Unlike fastfetch, 26.04 still needs the PPA.
+  local log="$BATS_TEST_TMPDIR/ppa-log" record="$BATS_TEST_TMPDIR/recorded" series
+
+  add-apt-repository() { printf 'deb domcyrus/rustnet\n' >"$APT_SOURCES_DIR/rustnet-${VERSION_ID}.list"; }
+  apt_transaction_record_created_file() { printf '%s\n' "$1" >>"$record"; }
+
+  for series in 22.04 24.04 26.04; do
+    VERSION_ID="$series"
+    APT_SOURCES_CHANGED=false
+    rm -f "$APT_SOURCES_DIR"/rustnet-*.list
+
+    # Not "run": APT_SOURCES_CHANGED is assigned in the function's own shell,
+    # and a subshell would discard the flag main() reads.
+    ensure_rustnet_ppa >"$log"
+
+    grep -Fq "added RustNet PPA for Ubuntu ${series}" "$log"
+    [[ "$APT_SOURCES_CHANGED" == true ]]
+    grep -Fq "rustnet-${series}.list" "$record"
+  done
+}
+
+@test "RustNet PPA is left alone when it is already configured" {
+  VERSION_ID="24.04"
+  APT_SOURCES_CHANGED=false
+  printf 'deb domcyrus/rustnet\n' >"$APT_SOURCES_DIR/rustnet.list"
+  add-apt-repository() { printf 'unexpected add-apt-repository\n' >&2; return 99; }
+
+  run ensure_rustnet_ppa
+
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == *"RustNet PPA already present"* ]]
+  [[ "$output" != *unexpected* ]]
+  [[ "$APT_SOURCES_CHANGED" == false ]]
+}
+
+@test "RustNet PPA failures warn rather than failing the run" {
+  # Both an unsupported series and an add-apt-repository that fails must cost
+  # the package, not the whole customization run.
+  apt_transaction_record_created_file() { printf 'unexpected recording\n' >&2; return 99; }
+  add-apt-repository() { printf 'unexpected add-apt-repository\n' >&2; return 99; }
+
+  VERSION_ID="20.04"
+  APT_SOURCES_CHANGED=false
+
+  run ensure_rustnet_ppa
+
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == *"WARN: the RustNet PPA has no build for Ubuntu 20.04; skipping rustnet"* ]]
+  [[ "$output" != *unexpected* ]]
+
+  VERSION_ID="24.04"
+  add-apt-repository() { return 1; }
+
+  run ensure_rustnet_ppa
+
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == *"WARN: failed to add RustNet PPA; rustnet will be skipped"* ]]
+  [[ "$output" != *unexpected* ]]
+  [[ "$APT_SOURCES_CHANGED" == false ]]
 }
 
 @test "Cockpit socket helper configures and restarts an already active socket" {
@@ -1198,11 +1254,11 @@ FAKE_GSETTINGS
   command() {
     [[ "$1" == "-v" && "$2" == "systemctl" ]]
   }
-  target_user_systemd_available() {
-    return 1
-  }
   run_as_target_user() {
     "$@"
+  }
+  target_user_systemd_available() {
+    return 1
   }
 
   run configure_syncthing_service
@@ -1467,10 +1523,6 @@ FAKE_GSETTINGS
   printf 'placeholder\n' >"$REBOOT_REQUIRED_FILE"
   printf 'linux-image-generic\n' >"${REBOOT_REQUIRED_FILE}.pkgs"
 
-  warn() {
-    printf 'WARN: %s\n' "$*"
-  }
-
   run report_pending_reboot
 
   [[ "$status" -eq 0 ]]
@@ -1481,10 +1533,6 @@ FAKE_GSETTINGS
 @test "a run with no pending reboot says so" {
   REBOOT_REQUIRED_FILE="$BATS_TEST_TMPDIR/absent-reboot-required"
   REBOOT_AT_END="false"
-
-  warn() {
-    printf 'WARN: %s\n' "$*"
-  }
 
   run report_pending_reboot
 
@@ -1569,10 +1617,7 @@ FAKE_GSETTINGS
   local config_file
   local first_inode
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   config_file="$TARGET_HOME/.config/flameshot/flameshot.ini"
   mkdir -p "$TARGET_HOME"
 
@@ -1595,10 +1640,7 @@ FAKE_GSETTINGS
   local destination_file="$BATS_TEST_TMPDIR/home/.config/test/config"
   local source_file="$BATS_TEST_TMPDIR/expected-config"
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   mkdir -p "$(dirname "$destination_file")"
   printf 'old configuration\n' >"$destination_file"
   printf 'expected configuration\n' >"$source_file"
@@ -1622,10 +1664,7 @@ FAKE_GSETTINGS
   local destination_file="$BATS_TEST_TMPDIR/home/.config/test/config"
   local source_file="$BATS_TEST_TMPDIR/expected-config"
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   mkdir -p "$(dirname "$destination_file")"
   printf 'existing configuration\n' >"$destination_file"
   printf 'expected configuration\n' >"$source_file"
@@ -1645,10 +1684,7 @@ FAKE_GSETTINGS
   local config_file
   local first_inode
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   config_file="$TARGET_HOME/.config/terminator/config"
   mkdir -p "$TARGET_HOME"
 
@@ -1668,10 +1704,7 @@ FAKE_GSETTINGS
   local config_file
   local first_inode
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   VERSION_ID="26.04"
   TERMINATOR_DESKTOP_FILE="$BATS_TEST_TMPDIR/terminator.desktop"
   config_file="$TARGET_HOME/.config/ubuntu-xdg-terminals.list"
@@ -1766,10 +1799,7 @@ FAKE_GSETTINGS
 }
 
 @test "Claude Code native installer runs as the target user and verifies the binary" {
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home/$TARGET_USER"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user "$BATS_TEST_TMPDIR/home/$(id -un)"
   mkdir -p "$TARGET_HOME/.local/bin"
   chmod 0700 "$TARGET_HOME/.local"
   chmod 0711 "$TARGET_HOME/.local/bin"
@@ -1841,10 +1871,7 @@ CLAUDE
 }
 
 @test "labctl installer runs as the target user and verifies the binary" {
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home/$TARGET_USER"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user "$BATS_TEST_TMPDIR/home/$(id -un)"
   mkdir -p "$TARGET_HOME"
 
   fetch_file() {
@@ -1904,10 +1931,7 @@ LABCTL
   local installer_file=""
 
   ARCH="amd64"
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home/$TARGET_USER"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user "$BATS_TEST_TMPDIR/home/$(id -un)"
   desktop_file="$TARGET_HOME/.local/share/applications/dev.zed.Zed.desktop"
   mkdir -p "$TARGET_HOME/.local"
   chmod 0700 "$TARGET_HOME/.local"
@@ -2086,10 +2110,7 @@ ZED_INSTALLER
 }
 
 @test "Nerd Font detection does not reinstall a matched font" {
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
 
   user_home() {
     printf '%s\n' "$BATS_TEST_TMPDIR/home"
@@ -2111,10 +2132,7 @@ ZED_INSTALLER
 }
 
 @test "failed Nerd Font metadata download preserves the existing font directory" {
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   mkdir -p "$TARGET_HOME/.local/share/fonts"
   printf 'existing font\n' >"$TARGET_HOME/.local/share/fonts/existing.ttf"
 
@@ -2261,11 +2279,7 @@ EOF
 @test "matching Git configuration is not rewritten" {
   local expected_config="$BATS_TEST_TMPDIR/expected.gitconfig"
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
-  mkdir -p "$TARGET_HOME"
+  use_target_user
 
   HOME="$TARGET_HOME" git config --global user.name syselement
   HOME="$TARGET_HOME" git config --global user.email 81392234+syselement@users.noreply.github.com
@@ -2285,10 +2299,7 @@ EOF
 }
 
 @test "existing Homebrew skips installer prerequisites and verifies ownership" {
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   HOMEBREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
 
   mkdir -p "$TARGET_HOME" "$HOMEBREW_PREFIX/bin"
@@ -2332,10 +2343,7 @@ FAKE_BREW
   local download_record="$BATS_TEST_TMPDIR/download-record"
   local execution_record="$BATS_TEST_TMPDIR/execution-record"
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   HOMEBREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
 
   mkdir -p "$TARGET_HOME"
@@ -2389,10 +2397,7 @@ FAKE_INSTALLER
 }
 
 @test "Homebrew skips unsupported CPUs before changing the system" {
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   HOMEBREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
 
   homebrew_cpu_is_supported() {
@@ -2419,10 +2424,7 @@ FAKE_INSTALLER
 @test "incomplete Homebrew installation reruns the staged installer" {
   local brew_template="$BATS_TEST_TMPDIR/repaired-brew"
 
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   HOMEBREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
 
   mkdir -p "$TARGET_HOME" "$HOMEBREW_PREFIX/bin"
@@ -2469,10 +2471,7 @@ FAKE_INSTALLER
 @test "Homebrew package workflow installs K9s once after Homebrew is available" {
   local brew_record="$BATS_TEST_TMPDIR/brew-packages"
   local brew_state="$BATS_TEST_TMPDIR/k9s-installed"
-  TARGET_USER="$(id -un)"
-  TARGET_HOME="$BATS_TEST_TMPDIR/home"
-  TARGET_UID="$(id -u)"
-  TARGET_GROUP="$(id -gn)"
+  use_target_user
   HOMEBREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
 
   mkdir -p "$TARGET_HOME" "$HOMEBREW_PREFIX/bin"
@@ -2596,6 +2595,68 @@ FAKE_BREW
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"failed or timed out after 2 attempts"* ]]
   [[ "$(wc -l <"$brew_record")" -eq 2 ]]
+}
+
+@test "the netwatchlabs TUIs are linked where sudo can find them" {
+  # Homebrew's prefix is not on sudo's secure_path, so "sudo diskwatch"
+  # reports command not found until the tool is reachable from LOCAL_BIN_DIR.
+  local tool
+
+  HOMEBREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
+  mkdir -p "$HOMEBREW_PREFIX/bin"
+  for tool in "${HOMEBREW_LINKED_TOOLS[@]}"; do
+    printf '#!/bin/sh\n' >"$HOMEBREW_PREFIX/bin/$tool"
+    chmod +x "$HOMEBREW_PREFIX/bin/$tool"
+  done
+
+  run link_homebrew_tools_for_sudo
+
+  [[ "$status" -eq 0 ]]
+  for tool in "${HOMEBREW_LINKED_TOOLS[@]}"; do
+    [[ "$(readlink "$LOCAL_BIN_DIR/$tool")" == "$HOMEBREW_PREFIX/bin/$tool" ]]
+  done
+}
+
+@test "a tool Homebrew did not install is skipped rather than linked to nothing" {
+  HOMEBREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
+  mkdir -p "$HOMEBREW_PREFIX/bin"
+  printf '#!/bin/sh\n' >"$HOMEBREW_PREFIX/bin/syswatch"
+  chmod +x "$HOMEBREW_PREFIX/bin/syswatch"
+
+  run link_homebrew_tools_for_sudo
+
+  [[ "$status" -eq 0 ]]
+  [[ -L "$LOCAL_BIN_DIR/syswatch" ]]
+  [[ ! -e "$LOCAL_BIN_DIR/diskwatch" ]]
+  [[ "$output" == *"diskwatch is not installed through Homebrew"* ]]
+}
+
+@test "an existing link is left alone, so a rerun changes nothing" {
+  HOMEBREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
+  mkdir -p "$HOMEBREW_PREFIX/bin"
+  printf '#!/bin/sh\n' >"$HOMEBREW_PREFIX/bin/netwatch"
+  chmod +x "$HOMEBREW_PREFIX/bin/netwatch"
+  link_homebrew_tools_for_sudo >/dev/null
+
+  run link_homebrew_tools_for_sudo
+
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == *"netwatch already reachable"* ]]
+  [[ "$(readlink "$LOCAL_BIN_DIR/netwatch")" == "$HOMEBREW_PREFIX/bin/netwatch" ]]
+}
+
+@test "a hand-installed binary at the link path is not replaced" {
+  HOMEBREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
+  mkdir -p "$HOMEBREW_PREFIX/bin" "$LOCAL_BIN_DIR"
+  printf '#!/bin/sh\n' >"$HOMEBREW_PREFIX/bin/netwatch"
+  chmod +x "$HOMEBREW_PREFIX/bin/netwatch"
+  printf 'hand-installed\n' >"$LOCAL_BIN_DIR/netwatch"
+
+  run link_homebrew_tools_for_sudo
+
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == *"refusing to replace"* ]]
+  [[ "$(<"$LOCAL_BIN_DIR/netwatch")" == "hand-installed" ]]
 }
 
 @test "quiet command helper replays output only on failure" {
@@ -2992,22 +3053,7 @@ EOF
   }
   fetch_file() {
     if [[ "$1" == *"/releases?per_page="* ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "v2.6.0",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/test/termix_linux_flatpak.flatpak"
-      }
-    ]
-  }
-]
-EOF
+      termix_releases_json v2.6.0 >"$2"
       return
     fi
     printf 'unexpected Termix bundle download\n' >&2
@@ -3051,23 +3097,7 @@ EOF
   }
   fetch_file() {
     if [[ "$1" == *"/releases?per_page="* ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "v2.6.0",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/test/termix_linux_flatpak.flatpak",
-        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      }
-    ]
-  }
-]
-EOF
+      termix_releases_json v2.6.0,digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$2"
     else
       printf 'test Flatpak bundle\n' >"$2"
     fi
@@ -3116,23 +3146,7 @@ EOF
   }
   fetch_file() {
     if [[ "$1" == *"/releases?per_page="* ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "v2.6.0",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/test/termix_linux_flatpak.flatpak",
-        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      }
-    ]
-  }
-]
-EOF
+      termix_releases_json v2.6.0,digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$2"
     else
       printf 'test Flatpak bundle\n' >"$2"
     fi
@@ -3180,46 +3194,7 @@ EOF
   fetch_file() {
     printf '%s\n' "$1" >>"$command_record"
     if [[ "$1" == *"/releases?per_page="* ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "beta",
-    "draft": false,
-    "prerelease": true,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/beta/termix_linux_flatpak.flatpak"
-      }
-    ]
-  },
-  {
-    "tag_name": "v2.7.0",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "starter",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/v2.7.0/termix_linux_flatpak.flatpak"
-      }
-    ]
-  },
-  {
-    "tag_name": "v2.6.0",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/v2.6.0/termix_linux_flatpak.flatpak"
-      }
-    ]
-  }
-]
-EOF
+      termix_releases_json beta,prerelease v2.7.0,state=starter v2.6.0 >"$2"
     else
       printf 'test Flatpak bundle\n' >"$2"
     fi
@@ -3260,28 +3235,7 @@ EOF
   fetch_file() {
     printf '%s\n' "$1" >>"$command_record"
     if [[ "$1" == *"/releases?per_page="* ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "sdk-v1.0.5",
-    "draft": false,
-    "prerelease": false,
-    "assets": []
-  },
-  {
-    "tag_name": "v26.10.0",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/v26.10.0/termix_linux_flatpak.flatpak"
-      }
-    ]
-  }
-]
-EOF
+      termix_releases_json sdk-v1.0.5,no-bundle v26.10.0 >"$2"
     else
       printf 'test Flatpak bundle\n' >"$2"
     fi
@@ -3357,22 +3311,7 @@ EOF
         }]' >"$2"
         ;;
       *"/releases?per_page="*"page=2")
-        cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "v26.11.1",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/v26.11.1/termix_linux_flatpak.flatpak"
-      }
-    ]
-  }
-]
-EOF
+        termix_releases_json v26.11.1 >"$2"
         ;;
       *"/releases?per_page="*)
         printf '[]\n' >"$2"
@@ -3422,22 +3361,7 @@ EOF
   }
   fetch_file() {
     if [[ "$1" == *"/releases?per_page="* ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "v26.11.1",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/v26.11.1/termix_linux_flatpak.flatpak"
-      }
-    ]
-  }
-]
-EOF
+      termix_releases_json v26.11.1 >"$2"
       return
     fi
     printf 'unexpected Termix bundle download\n' >&2
@@ -3481,22 +3405,7 @@ EOF
   }
   fetch_file() {
     if [[ "$1" == *"/releases?per_page="* ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "v26.11.1",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/v26.11.1/termix_linux_flatpak.flatpak"
-      }
-    ]
-  }
-]
-EOF
+      termix_releases_json v26.11.1 >"$2"
       return
     fi
     printf 'test Flatpak bundle\n' >"$2"
@@ -3548,22 +3457,7 @@ EOF
   }
   fetch_file() {
     if [[ "$1" == *"/releases?per_page="* ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "v26.11.1",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/v26.11.1/termix_linux_flatpak.flatpak"
-      }
-    ]
-  }
-]
-EOF
+      termix_releases_json v26.11.1 >"$2"
       return
     fi
     printf 'test Flatpak bundle\n' >"$2"
@@ -3604,22 +3498,7 @@ EOF
   }
   fetch_file() {
     if [[ "$1" == *"/releases?per_page="* ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "v26.11.1",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {
-        "name": "termix_linux_flatpak.flatpak",
-        "state": "uploaded",
-        "browser_download_url": "https://github.com/Termix-SSH/Termix/releases/download/v26.11.1/termix_linux_flatpak.flatpak"
-      }
-    ]
-  }
-]
-EOF
+      termix_releases_json v26.11.1 >"$2"
       return
     fi
     printf 'unexpected Termix bundle download\n' >&2

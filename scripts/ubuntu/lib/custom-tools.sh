@@ -107,6 +107,45 @@ ensure_fastfetch_ppa() {
     esac
 }
 
+# The PPA is the only source of rustnet: Ubuntu does not package it, and
+# upstream builds it for 22.04, 24.04 and 26.04 only, because the crate needs
+# rustc 1.88 and no older series ships one. rustnet is therefore listed in
+# RELEASE_OPTIONAL_PACKAGES, so a series the PPA does not cover, or a PPA that
+# could not be added, costs a skipped package rather than the whole run.
+ensure_rustnet_ppa() {
+    local ppa="ppa:domcyrus/rustnet"
+    local source_file
+
+    case "$VERSION_ID" in
+        22.* | 24.* | 26.*)
+            if grep -Rqs -- "domcyrus/rustnet" "$APT_SOURCES_DIR" 2>/dev/null; then
+                info "RustNet PPA already present"
+                return
+            fi
+
+            if ! command -v add-apt-repository >/dev/null 2>&1; then
+                die "add-apt-repository is required for the RustNet PPA on Ubuntu ${VERSION_ID}"
+            fi
+
+            if add-apt-repository --yes --no-update "$ppa" >/dev/null 2>&1; then
+                while IFS= read -r -d '' source_file; do
+                    apt_transaction_record_created_file "$source_file"
+                done < <(grep -RlZ -- "domcyrus/rustnet" "$APT_SOURCES_DIR" 2>/dev/null || true)
+                # Owned by 03-customize-system.sh; main() reads it to decide
+                # whether an apt update is needed after repository changes.
+                # shellcheck disable=SC2034
+                APT_SOURCES_CHANGED=true
+                ok "added RustNet PPA for Ubuntu ${VERSION_ID}"
+            else
+                warn "failed to add RustNet PPA; rustnet will be skipped"
+            fi
+            ;;
+        *)
+            warn "the RustNet PPA has no build for Ubuntu ${VERSION_ID}; skipping rustnet"
+            ;;
+    esac
+}
+
 ensure_docker_ctop_repository() (
     set -Eeuo pipefail
 
