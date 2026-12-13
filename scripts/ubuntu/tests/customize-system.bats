@@ -2222,23 +2222,10 @@ ZED_INSTALLER
     return 1
   }
   fetch_file() {
-    if [[ "$1" == *"releases?per_page=5" ]]; then
-      cat >"$2" <<'EOF'
-[
-  {
-    "tag_name": "v1.13.8",
-    "draft": false,
-    "prerelease": false,
-    "assets": [{"name": "Obsidian-1.13.8.apk", "browser_download_url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.13.8/Obsidian-1.13.8.apk"}]
-  },
-  {
-    "tag_name": "v1.13.7",
-    "draft": false,
-    "prerelease": false,
-    "assets": [{"name": "obsidian_1.13.7_amd64.deb", "browser_download_url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.13.7/obsidian_1.13.7_amd64.deb", "digest": "sha256:test"}]
-  }
-]
-EOF
+    if [[ "$1" == *"/releases?per_page="* ]]; then
+      # v1.13.8 shipped nothing but an Android .apk, so the newest release is
+      # not the newest one with a Debian package.
+      obsidian_releases_json v1.13.8,apk v1.13.7 >"$2"
       return
     fi
     [[ "$1" == *"v1.13.7/obsidian_1.13.7_amd64.deb" ]] || return 98
@@ -2256,7 +2243,134 @@ EOF
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"downloading Obsidian v1.13.7 for amd64"* ]]
   [[ "$output" != *"downloading Obsidian v1.13.8"* ]]
+  # The log says which release was skipped and why, so a stale-looking install
+  # is explained without going to the API by hand.
+  [[ "$output" == *"Obsidian v1.13.8 has no Debian package; using v1.13.7"* ]]
   [[ "$(<"$install_record")" == *"obsidian_1.13.7_amd64.deb"* ]]
+}
+
+@test "Obsidian pages past a full page of mobile-only releases to reach the package" {
+  local command_record="$BATS_TEST_TMPDIR/obsidian-paging-record"
+  local install_record="$BATS_TEST_TMPDIR/obsidian-paging-install"
+
+  dpkg() {
+    case "$1" in
+      --print-architecture) printf 'amd64\n' ;;
+      --compare-versions) command dpkg "$@" ;;
+      *) return 2 ;;
+    esac
+  }
+  dpkg-query() { [[ -e "$install_record" ]] && printf '1.9.14\n'; }
+  dpkg-deb() {
+    case "$1" in
+      --info) return 0 ;;
+      -f)
+        case "$3" in
+          Package) printf 'obsidian\n' ;;
+          Architecture) printf 'amd64\n' ;;
+          Version) printf '1.9.14\n' ;;
+        esac
+        ;;
+    esac
+  }
+  snap() { return 1; }
+  # A whole page carrying no Debian package is the failure this paging exists
+  # for: reading one short page is what broke the Termix install twice, and
+  # Obsidian publishes mobile-only point releases into the same repository.
+  fetch_file() {
+    printf '%s\n' "$1" >>"$command_record"
+    case "$1" in
+      *"/releases?per_page="*"page=1")
+        jq -n '[range(100) | {
+          tag_name: "v1.10.\(.)", draft: false, prerelease: false,
+          assets: [{name: "Obsidian-1.10.\(.).apk", browser_download_url: "https://example.invalid/apk"}]
+        }]' >"$2"
+        ;;
+      *"/releases?per_page="*"page=2") obsidian_releases_json v1.9.14 >"$2" ;;
+      *"/releases?per_page="*) printf '[]\n' >"$2" ;;
+      *) printf 'test Debian package\n' >"$2" ;;
+    esac
+  }
+  verify_github_asset_digest() { return 0; }
+  run_apt_get() { printf '%s\n' "$*" >"$install_record"; }
+
+  run install_obsidian
+
+  [[ "$status" -eq 0 ]]
+  grep -Fq 'page=2' "$command_record"
+  grep -Fq 'v1.9.14/obsidian_1.9.14_amd64.deb' "$command_record"
+  # The apk-only releases must not be mistaken for a usable newer release.
+  [[ "$output" != *"downloading Obsidian v1.10."* ]]
+}
+
+@test "Obsidian reports how deep it searched when no release carries a package" {
+  local command_record="$BATS_TEST_TMPDIR/obsidian-depth-record"
+
+  dpkg() {
+    [[ "$1" == "--print-architecture" ]] && printf 'amd64\n' && return
+    return 2
+  }
+  dpkg-query() { return 1; }
+  snap() { return 1; }
+  fetch_file() {
+    printf '%s\n' "$1" >>"$command_record"
+    obsidian_releases_json v1.13.8,apk v1.13.6,draft v1.13.4,prerelease >"$2"
+  }
+
+  run install_obsidian
+
+  [[ "$status" -ne 0 ]]
+  [[ "$output" == *"no stable Obsidian Debian package for amd64"* ]]
+  # The message says how deep the search went, so the next failure of this
+  # kind is diagnosable from the log alone.
+  [[ "$output" == *"in the newest 3 releases"* ]]
+  # A short page is the last one, so there is no reason to ask for another.
+  [[ "$(grep -c 'releases?per_page=' "$command_record")" -eq 1 ]]
+}
+
+@test "Obsidian accepts the hyphenated package name upstream used until 1.6.x" {
+  local install_record="$BATS_TEST_TMPDIR/obsidian-legacy-install"
+
+  dpkg() {
+    case "$1" in
+      --print-architecture) printf 'amd64\n' ;;
+      --compare-versions) command dpkg "$@" ;;
+      *) return 2 ;;
+    esac
+  }
+  dpkg-query() { [[ -e "$install_record" ]] && printf '1.6.5\n'; }
+  dpkg-deb() {
+    case "$1" in
+      --info) return 0 ;;
+      -f)
+        case "$3" in
+          Package) printf 'obsidian\n' ;;
+          Architecture) printf 'amd64\n' ;;
+          Version) printf '1.6.5\n' ;;
+        esac
+        ;;
+    esac
+  }
+  snap() { return 1; }
+  # Matching "_amd64.deb" rather than "amd64.deb" would make this release look
+  # like one with no package at all, and paging would then walk past a good
+  # release to install something older.
+  fetch_file() {
+    if [[ "$1" == *"/releases?per_page="* ]]; then
+      obsidian_releases_json v1.6.5,legacy >"$2"
+      return
+    fi
+    [[ "$1" == *"v1.6.5/obsidian-1.6.5-amd64.deb" ]] || return 98
+    printf 'test Debian package\n' >"$2"
+  }
+  verify_github_asset_digest() { return 0; }
+  run_apt_get() { printf '%s\n' "$*" >"$install_record"; }
+
+  run install_obsidian
+
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == *"downloading Obsidian v1.6.5 for amd64"* ]]
+  [[ "$(<"$install_record")" == *"obsidian-1.6.5-amd64.deb"* ]]
 }
 
 @test "correct bat symlink is left unchanged" {

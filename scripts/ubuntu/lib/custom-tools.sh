@@ -1998,12 +1998,16 @@ install_flameshot() (
 install_obsidian() (
     set -euo pipefail
 
-    local api_url="https://api.github.com/repos/obsidianmd/obsidian-releases/releases?per_page=5"
+    local releases_url="https://api.github.com/repos/obsidianmd/obsidian-releases/releases"
     local cmd
-    local release_json tag latest_version
+    local release_json tag latest_version newest_tag
     local architecture asset_url asset_name asset_digest package_architecture package_version
     local installed_version tmp_dir deb_file package_name
     local snap_installed=false
+    local page page_count releases_checked
+    # A full page means there may be more; a short one is the last.
+    local page_size=100
+    local max_pages=5
 
     for cmd in curl jq sha256sum dpkg dpkg-query dpkg-deb apt-get; do
         command -v "$cmd" >/dev/null 2>&1 ||
@@ -2029,24 +2033,69 @@ install_obsidian() (
 
     info "checking recent Obsidian GitHub releases for a Debian package"
 
-    fetch_file "$api_url" "$tmp_dir/release.json" ||
-        die "failed downloading Obsidian release metadata"
-    release_json="$(
-        jq -c --arg suffix "_${architecture}.deb" '
-          first(
-            .[]
-            | select(.draft == false and .prerelease == false)
-            | select(any(.assets[]?; .name | endswith($suffix)))
-          ) // empty
-        ' "$tmp_dir/release.json"
-    )" || die "Obsidian release metadata is invalid"
-    [[ -n "$release_json" ]] ||
-        die "no recent stable Obsidian Debian package found for ${architecture}"
+    # Obsidian publishes mobile-only point releases into the same repository -
+    # v1.13.8 carried nothing but an Android .apk - so the newest release is
+    # not reliably the newest one with a Debian package. Reading one short page
+    # is what broke the Termix install twice, so page through the list until a
+    # usable release turns up rather than assuming one is near the top.
+    jq -n '[]' >"$tmp_dir/releases.json" ||
+        die "Obsidian release metadata is invalid"
+    release_json=""
+
+    for ((page = 1; page <= max_pages; page++)); do
+        fetch_file \
+            "${releases_url}?per_page=${page_size}&page=${page}" \
+            "$tmp_dir/page.json" ||
+            die "failed downloading Obsidian release metadata"
+        page_count="$(jq -r 'length' "$tmp_dir/page.json")" ||
+            die "Obsidian release metadata is invalid"
+        ((page_count > 0)) || break
+
+        jq -s '.[0] + .[1]' \
+            "$tmp_dir/releases.json" "$tmp_dir/page.json" \
+            >"$tmp_dir/merged.json" ||
+            die "Obsidian release metadata is invalid"
+        mv -f "$tmp_dir/merged.json" "$tmp_dir/releases.json"
+
+        # The architecture and extension only, without the separator before
+        # them: the package was obsidian-1.6.5-amd64.deb before upstream moved
+        # to obsidian_1.15.1_amd64.deb, and matching only the newer form would
+        # make a return to the older one look like a release with no package,
+        # so paging would walk past it and install something older. No arm64
+        # asset can match this either way.
+        release_json="$(
+            jq -c --arg suffix "${architecture}.deb" '
+              first(
+                .[]
+                | select(.draft == false and .prerelease == false)
+                | select(any(.assets[]?; .name | endswith($suffix)))
+              ) // empty
+            ' "$tmp_dir/releases.json"
+        )" || die "Obsidian release metadata is invalid"
+
+        [[ -z "$release_json" ]] || break
+        ((page_count == page_size)) || break
+    done
+
+    if [[ -z "$release_json" ]]; then
+        releases_checked="$(jq -r 'length' "$tmp_dir/releases.json")" ||
+            releases_checked="?"
+        die "no stable Obsidian Debian package for ${architecture} in the newest ${releases_checked} releases"
+    fi
 
     tag="$(jq -r '.tag_name // empty' <<<"$release_json")" ||
         die "Obsidian release metadata is invalid"
     [[ -n "$tag" ]] ||
         die "could not determine the latest Obsidian Debian release"
+
+    newest_tag="$(
+        jq -r '
+          [.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty
+        ' "$tmp_dir/releases.json"
+    )" || die "Obsidian release metadata is invalid"
+    if [[ -n "$newest_tag" && "$newest_tag" != "$tag" ]]; then
+        info "Obsidian ${newest_tag} has no Debian package; using ${tag}"
+    fi
 
     latest_version="${tag#v}"
 
@@ -2066,10 +2115,10 @@ install_obsidian() (
     fi
 
     asset_url="$(
-        jq -r --arg arch "$architecture" '
+        jq -r --arg suffix "${architecture}.deb" '
       first(
         .assets[]
-        | select(.name | endswith("_" + $arch + ".deb"))
+        | select(.name | endswith($suffix))
         | .browser_download_url
       ) // empty
     ' <<<"$release_json"
