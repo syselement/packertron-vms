@@ -55,6 +55,8 @@ GH_TOKEN="$(gh auth token)" scripts/check-pins.sh   # the token lifts GitHub's a
 
 It compares each ISO, virtio-win, cloudbase-init, the Packer plugins, the OpenTofu provider and the CI linters with their latest upstream release. The Watch pins workflow runs it every Monday and keeps one issue open while anything is behind.
 
+It also re-reads every APT repository signing key and compares it with the fingerprint pinned in [`ubuntu/lib/openpgp.sh`](ubuntu/lib/openpgp.sh). Most of those vendors announce no rotation, so this is the only warning before a rotated key fails a provisioning run - see [updating a rotated fingerprint](ubuntu/README.md#updating-a-fingerprint-the-vendor-rotated).
+
 ---
 
 ## Windows

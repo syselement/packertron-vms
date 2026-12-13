@@ -3815,7 +3815,7 @@ FAKE_INSTALLER
   local invalid_key="$BATS_TEST_TMPDIR/invalid-key"
   printf 'not an OpenPGP key\n' >"$invalid_key"
 
-  run validate_openpgp_key "$invalid_key" "test repository"
+  run openpgp_keyring_matches "$invalid_key" "test repository" "$(printf 'A%.0s' {1..40})"
 
   [[ "$status" -ne 0 ]]
   [[ "$output" == *"invalid test repository signing key"* ]]
@@ -3841,15 +3841,15 @@ FAKE_INSTALLER
   first="${fingerprints[0]}"
   second="${fingerprints[1]}"
 
-  run validate_openpgp_keyring "$keyring" "test repository" "$first" "${second,,}"
+  run openpgp_keyring_matches "$keyring" "test repository" "$first" "${second,,}"
   [[ "$status" -eq 0 ]]
 
-  run validate_openpgp_keyring "$keyring" "test repository" "$first"
+  run openpgp_keyring_matches "$keyring" "test repository" "$first"
   [[ "$status" -ne 0 ]]
   [[ "$output" == *"unexpected test repository signing-key fingerprint: ${second}"* ]]
 
   printf 'not an OpenPGP key\n' >"$keyring"
-  run validate_openpgp_keyring "$keyring" "test repository" "$first" "$second"
+  run openpgp_keyring_matches "$keyring" "test repository" "$first" "$second"
   [[ "$status" -ne 0 ]]
   [[ "$output" == *"invalid test repository signing key"* ]]
 }
@@ -3858,7 +3858,7 @@ FAKE_INSTALLER
   fetch_file() {
     printf 'Sublime test key\n' >"$2"
   }
-  validate_openpgp_key() {
+  validate_openpgp_keys() {
     return 0
   }
 
@@ -3878,7 +3878,7 @@ FAKE_INSTALLER
   fetch_file() {
     printf 'Tailscale test key\n' >"$2"
   }
-  validate_openpgp_key() {
+  validate_openpgp_keys() {
     return 0
   }
 
@@ -3901,8 +3901,8 @@ FAKE_INSTALLER
     [[ "$1" == "https://syncthing.net/release-key.gpg" ]]
     printf 'Syncthing test key\n' >"$2"
   }
-  validate_openpgp_key() {
-    printf '%s\n' "$2" >"$validation_record"
+  validate_openpgp_keys() {
+    printf '%s|%s\n' "$2" "$3" >"$validation_record"
   }
 
   apply_repository_setup ensure_syncthing_repository
@@ -3912,7 +3912,8 @@ FAKE_INSTALLER
   apply_repository_setup ensure_syncthing_repository
 
   [[ "$APT_SOURCES_CHANGED" == false ]]
-  [[ "$(<"$validation_record")" == "Syncthing" ]]
+  [[ "$(<"$validation_record")" == 'syncthing|Syncthing' ]]
+  [[ "${OPENPGP_FINGERPRINTS[syncthing]}" == "FBA2E162F2F44657B38F0309E5665F9BD5970C47" ]]
   grep -Fqx \
     "deb [signed-by=${SYSTEM_KEYRING_DIR}/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable-v2" \
     "$APT_SOURCES_DIR/syncthing.list"
@@ -3928,7 +3929,7 @@ FAKE_INSTALLER
   dearmor_openpgp_key() {
     cp "$1" "$2"
   }
-  validate_openpgp_key() {
+  validate_openpgp_keys() {
     printf '%s|%s\n' "$2" "$3" >"$validation_record"
   }
 
@@ -3939,7 +3940,8 @@ FAKE_INSTALLER
   apply_repository_setup ensure_helm_repository
 
   [[ "$APT_SOURCES_CHANGED" == false ]]
-  [[ "$(<"$validation_record")" == 'Helm|DDF78C3E6EBB2D2CC223C95C62BA89D07698DBC6' ]]
+  [[ "$(<"$validation_record")" == 'helm|Helm' ]]
+  [[ "${OPENPGP_FINGERPRINTS[helm]}" == "DDF78C3E6EBB2D2CC223C95C62BA89D07698DBC6" ]]
   grep -Fqx "deb [arch=amd64 signed-by=${SYSTEM_KEYRING_DIR}/helm.gpg] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main" "$APT_SOURCES_DIR/helm-stable-debian.list"
 }
 
@@ -3951,9 +3953,8 @@ FAKE_INSTALLER
     [[ "$1" == "https://cli.github.com/packages/githubcli-archive-keyring.gpg" ]]
     printf 'GitHub CLI test key\n' >"$2"
   }
-  validate_openpgp_keyring() {
-    local IFS='|'
-    printf '%s\n' "${*:2}" >"$validation_record"
+  validate_openpgp_keys() {
+    printf '%s|%s\n' "$2" "$3" >"$validation_record"
   }
 
   apply_repository_setup ensure_github_cli_repository
@@ -3963,7 +3964,9 @@ FAKE_INSTALLER
   apply_repository_setup ensure_github_cli_repository
 
   [[ "$APT_SOURCES_CHANGED" == false ]]
-  [[ "$(<"$validation_record")" == 'GitHub CLI|2C6106201985B60E6C7AC87323F3D4EA75716059|7F38BBB59D064DBCB3D84D725612B36462313325' ]]
+  [[ "$(<"$validation_record")" == 'github-cli|GitHub CLI' ]]
+  # Two fingerprints on one line is a rotation overlap, and both are accepted.
+  [[ "${OPENPGP_FINGERPRINTS[github-cli]}" == "2C6106201985B60E6C7AC87323F3D4EA75716059 7F38BBB59D064DBCB3D84D725612B36462313325" ]]
   grep -Fqx \
     "deb [arch=amd64 signed-by=${SYSTEM_KEYRING_DIR}/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
     "$APT_SOURCES_DIR/github-cli.list"
@@ -3977,7 +3980,7 @@ FAKE_INSTALLER
   fetch_file() {
     printf 'GitHub CLI test key\n' >"$2"
   }
-  validate_openpgp_keyring() {
+  validate_openpgp_keys() {
     return 0
   }
 
@@ -4019,9 +4022,8 @@ FAKE_INSTALLER
   dearmor_openpgp_key() {
     cp "$1" "$2"
   }
-  validate_openpgp_keyring() {
-    local IFS='|'
-    printf '%s\n' "${*:2}" >"$validation_record"
+  validate_openpgp_keys() {
+    printf '%s|%s\n' "$2" "$3" >"$validation_record"
   }
 
   apply_repository_setup ensure_hashicorp_repository
@@ -4031,7 +4033,8 @@ FAKE_INSTALLER
   apply_repository_setup ensure_hashicorp_repository
 
   [[ "$APT_SOURCES_CHANGED" == false ]]
-  [[ "$(<"$validation_record")" == 'HashiCorp|D55C0D1AC78A8D8126CB631CFC9CA96ACA026560' ]]
+  [[ "$(<"$validation_record")" == 'hashicorp|HashiCorp' ]]
+  [[ "${OPENPGP_FINGERPRINTS[hashicorp]}" == "D55C0D1AC78A8D8126CB631CFC9CA96ACA026560" ]]
   grep -Fqx \
     "deb [arch=amd64 signed-by=${SYSTEM_KEYRING_DIR}/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com noble main" \
     "$APT_SOURCES_DIR/hashicorp.list"
@@ -4050,7 +4053,7 @@ FAKE_INSTALLER
   dearmor_openpgp_key() {
     cp "$1" "$2"
   }
-  validate_openpgp_keyring() {
+  validate_openpgp_keys() {
     return 0
   }
 
@@ -4077,9 +4080,8 @@ FAKE_INSTALLER
   dearmor_openpgp_key() {
     cp "$1" "$2"
   }
-  validate_openpgp_keyring() {
-    local IFS='|'
-    printf '%s\n' "${*:2}" >>"$validation_record"
+  validate_openpgp_keys() {
+    printf '%s|%s\n' "$2" "$3" >>"$validation_record"
   }
 
   apply_repository_setup ensure_opentofu_repository
@@ -4090,8 +4092,10 @@ FAKE_INSTALLER
   apply_repository_setup ensure_opentofu_repository
 
   [[ "$APT_SOURCES_CHANGED" == false ]]
-  grep -Fqx 'OpenTofu package|E3E6E43D84CB852EADB0051D0C0AF313E5FD9F80' "$validation_record"
-  grep -Fqx 'OpenTofu repository|F4AF70F66EAC4337EEECC97407D3DFCD4C61499F' "$validation_record"
+  grep -Fqx 'opentofu-archive|OpenTofu package' "$validation_record"
+  [[ "${OPENPGP_FINGERPRINTS[opentofu-archive]}" == "E3E6E43D84CB852EADB0051D0C0AF313E5FD9F80" ]]
+  grep -Fqx 'opentofu-repository|OpenTofu repository' "$validation_record"
+  [[ "${OPENPGP_FINGERPRINTS[opentofu-repository]}" == "F4AF70F66EAC4337EEECC97407D3DFCD4C61499F" ]]
   grep -Fqx \
     "deb [arch=amd64 signed-by=${SYSTEM_KEYRING_DIR}/opentofu.gpg,${SYSTEM_KEYRING_DIR}/opentofu-repo.gpg] https://packages.opentofu.org/opentofu/tofu/any/ any main" \
     "$APT_SOURCES_DIR/opentofu.list"
@@ -4161,7 +4165,7 @@ FAKE_INSTALLER
   fetch_file() {
     printf 'Typora test key\n' >"$2"
   }
-  validate_openpgp_key() {
+  validate_openpgp_keys() {
     return 0
   }
 
@@ -4186,7 +4190,7 @@ FAKE_INSTALLER
     [[ "$1" == "https://mkvtoolnix.download/gpg-pub-moritzbunkus.gpg" ]]
     printf 'MKVToolNix test key\n' >"$2"
   }
-  validate_openpgp_key() {
+  validate_openpgp_keys() {
     printf '%s|%s\n' "$2" "$3" >"$validation_record"
   }
 
@@ -4197,7 +4201,8 @@ FAKE_INSTALLER
   apply_repository_setup ensure_mkvtoolnix_repository
 
   [[ "$APT_SOURCES_CHANGED" == false ]]
-  [[ "$(<"$validation_record")" == 'MKVToolNix|D9199745B0545F2E8197062B0F92290A445B9007' ]]
+  [[ "$(<"$validation_record")" == 'mkvtoolnix|MKVToolNix' ]]
+  [[ "${OPENPGP_FINGERPRINTS[mkvtoolnix]}" == "D9199745B0545F2E8197062B0F92290A445B9007" ]]
   grep -Fqx \
     "deb [arch=amd64 signed-by=${SYSTEM_KEYRING_DIR}/gpg-pub-moritzbunkus.gpg] https://mkvtoolnix.download/ubuntu/ resolute main" \
     "$APT_SOURCES_DIR/mkvtoolnix.download.list"
@@ -4215,7 +4220,7 @@ FAKE_INSTALLER
   dearmor_openpgp_key() {
     cp "$1" "$2"
   }
-  validate_openpgp_key() {
+  validate_openpgp_keys() {
     printf '%s|%s\n' "$2" "$3" >"$validation_record"
   }
 
@@ -4223,7 +4228,8 @@ FAKE_INSTALLER
 
   [[ "$APT_SOURCES_CHANGED" == true ]]
   grep -Fqx 'URIs: https://packages.azlux.fr/debian/' "$APT_SOURCES_DIR/azlux.sources"
-  [[ "$(<"$validation_record")" == 'AZLux|98B824A5FA7D3A10FDB225B7CA548A0A0312D8E6' ]]
+  [[ "$(<"$validation_record")" == 'azlux|AZLux' ]]
+  [[ "${OPENPGP_FINGERPRINTS[azlux]}" == "98B824A5FA7D3A10FDB225B7CA548A0A0312D8E6" ]]
 }
 
 @test "Claude Desktop repository uses the official fingerprint and amd64 architecture" {
@@ -4232,7 +4238,7 @@ FAKE_INSTALLER
   fetch_file() {
     printf 'Claude Desktop test key\n' >"$2"
   }
-  validate_openpgp_key() {
+  validate_openpgp_keys() {
     printf '%s|%s\n' "$2" "$3" >"$validation_record"
   }
 
@@ -4242,7 +4248,8 @@ FAKE_INSTALLER
   grep -Fqx \
     "deb [arch=amd64 signed-by=${SYSTEM_KEYRING_DIR}/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" \
     "$APT_SOURCES_DIR/claude-desktop.list"
-  [[ "$(<"$validation_record")" == 'Claude Desktop|31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE' ]]
+  [[ "$(<"$validation_record")" == 'claude-desktop|Claude Desktop' ]]
+  [[ "${OPENPGP_FINGERPRINTS[claude-desktop]}" == "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE" ]]
 }
 
 @test "Desktop repositories are repeatable and reference their scoped keys" {
@@ -4269,7 +4276,7 @@ FAKE_INSTALLER
   dearmor_openpgp_key() {
     cp "$1" "$2"
   }
-  validate_openpgp_key() {
+  validate_openpgp_keys() {
     return 0
   }
   dpkg() {

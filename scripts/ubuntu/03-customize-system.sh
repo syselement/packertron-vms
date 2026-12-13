@@ -30,6 +30,9 @@ SCRIPT_DIR="$(
 . "$SCRIPT_DIR/lib/download.sh"
 # shellcheck source=lib/logging.sh
 . "$SCRIPT_DIR/lib/logging.sh"
+# Before custom-tools.sh, which calls the validator on every repository key.
+# shellcheck source=lib/openpgp.sh
+. "$SCRIPT_DIR/lib/openpgp.sh"
 # shellcheck source=lib/custom-tools.sh
 . "$SCRIPT_DIR/lib/custom-tools.sh"
 
@@ -581,64 +584,6 @@ install_target_config_file() {
         die "unexpected ${description} configuration permissions"
 
     ok "${description} configured"
-}
-
-validate_openpgp_key() {
-    local description="$2"
-    local expected_fingerprint="${3:-}"
-    local fingerprint
-    local key_file="$1"
-
-    if ! fingerprint="$(
-        gpg --batch --show-keys --with-colons "$key_file" 2>/dev/null |
-            awk -F: '$1 == "fpr" { print toupper($10); exit }'
-    )" || [[ -z "$fingerprint" ]]; then
-        die "invalid ${description} signing key"
-    fi
-
-    expected_fingerprint="${expected_fingerprint//[[:space:]]/}"
-    expected_fingerprint="${expected_fingerprint^^}"
-    if [[ -n "$expected_fingerprint" && "$fingerprint" != "$expected_fingerprint" ]]; then
-        die "unexpected ${description} signing-key fingerprint: ${fingerprint}"
-    fi
-}
-
-# Every primary key in a keyring must be one of the expected fingerprints. A
-# vendor keyring can carry several keys across a rotation, and checking only
-# the first one would let any key appended after it sign the repository.
-validate_openpgp_keyring() {
-    local description="$2"
-    local expected
-    local fingerprint
-    local key_file="$1"
-    local -a fingerprints=()
-
-    shift 2
-    mapfile -t fingerprints < <(
-        gpg --batch --show-keys --with-colons "$key_file" 2>/dev/null |
-            awk -F: '$1 == "pub" { primary = 1; next } $1 == "fpr" && primary { print toupper($10); primary = 0 }'
-    )
-    ((${#fingerprints[@]} > 0)) || die "invalid ${description} signing key"
-
-    for fingerprint in "${fingerprints[@]}"; do
-        for expected in "$@"; do
-            [[ "$fingerprint" == "${expected^^}" ]] && continue 2
-        done
-        die "unexpected ${description} signing-key fingerprint: ${fingerprint}"
-    done
-}
-
-dearmor_openpgp_key() {
-    local description="$3"
-    local destination_file="$2"
-    local source_file="$1"
-
-    gpg \
-        --batch \
-        --yes \
-        --dearmor \
-        --output "$destination_file" \
-        "$source_file" || die "failed processing ${description} signing key"
 }
 
 validate_repository_source() {

@@ -189,6 +189,65 @@ check_ci_linters() {
     [[ -z "$pinned" ]] || record "zizmor (CI)" "$pinned" "${latest#v}" ".github/workflows/template-checks.yml"
 }
 
+# Like record, but for values that are compared rather than ordered: a
+# fingerprint does not sort, so "behind" here means "the vendor now serves a
+# key this project does not pin".
+record_match() {
+    local what="$1" expected="$2" actual="$3" where="$4" state
+
+    if [[ -z "$actual" ]]; then
+        state="unknown"
+        lookup_failures=$((lookup_failures + 1))
+    elif [[ "$actual" == "$expected" ]]; then
+        state="current"
+    else
+        state="behind"
+        behind=$((behind + 1))
+    fi
+    rows+=("${state}|${what}|${expected}|${actual:-?}|${where}")
+}
+
+# Re-read every repository signing key and compare it with the fingerprints
+# lib/openpgp.sh pins. Most of these vendors publish no fingerprint anywhere
+# and announce no rotation, so this weekly comparison is the only warning
+# before a rotated key fails a provisioning run.
+#
+# Only the first 8 hex digits of each fingerprint are reported: enough to see
+# which key changed, short enough for the table, and the full value is in
+# lib/openpgp.sh. The keys are sorted so an unchanged keyring compares equal
+# whatever order gpg lists it in.
+check_signing_keys() {
+    local library="$REPO_ROOT/scripts/ubuntu/lib/openpgp.sh"
+    local vendor url expected actual key_file temporary_dir
+
+    [[ -f "$library" ]] || return 0
+    # SCRIPTDIR, so the path resolves wherever this is run from.
+    # shellcheck source-path=SCRIPTDIR source=ubuntu/lib/openpgp.sh
+    . "$library"
+
+    temporary_dir="$(mktemp -d)"
+    trap 'rm -rf -- "$temporary_dir"' RETURN
+
+    for vendor in $(printf '%s\n' "${!OPENPGP_FINGERPRINTS[@]}" | sort); do
+        url="${OPENPGP_KEY_URLS[$vendor]:-}"
+        if [[ -z "$url" ]]; then
+            record_match "${vendor} signing key" "no URL recorded" "" "scripts/ubuntu/lib/openpgp.sh"
+            continue
+        fi
+        # Tailscale serves one key per codename; any supported series answers.
+        url="${url/@CODENAME@/noble}"
+
+        key_file="$temporary_dir/$vendor.key"
+        actual=""
+        if fetch --output "$key_file" "$url" 2>/dev/null; then
+            actual="$(openpgp_keyring_fingerprints "$key_file" | sort | cut -c1-8 | paste -sd, -)"
+        fi
+        # shellcheck disable=SC2086 # one fingerprint per word is the point
+        expected="$(printf '%s\n' ${OPENPGP_FINGERPRINTS[$vendor]} | sort | cut -c1-8 | paste -sd, -)"
+        record_match "${vendor} signing key" "$expected" "$actual" "scripts/ubuntu/lib/openpgp.sh"
+    done
+}
+
 print_report() {
     local row state what pinned latest where
 
@@ -226,6 +285,7 @@ main() {
     check_plugin_bound hashicorp/packer-plugin-vagrant 2.0.0 "hashicorp/vagrant plugin"
     check_opentofu_provider
     check_ci_linters
+    check_signing_keys
 
     print_report
     ((lookup_failures == 0)) || exit 2

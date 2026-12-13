@@ -28,6 +28,8 @@ SCRIPT_DIR="$(
 . "$SCRIPT_DIR/lib/download.sh"
 # shellcheck source=lib/logging.sh
 . "$SCRIPT_DIR/lib/logging.sh"
+# shellcheck source=lib/openpgp.sh
+. "$SCRIPT_DIR/lib/openpgp.sh"
 
 SCRIPT_NAME="provision-system"
 LOG_PREFIX="[${SCRIPT_NAME}]"
@@ -150,28 +152,6 @@ install_file_if_changed() {
     ok "installed: ${destination_file}"
 }
 
-validate_signing_key() {
-    local key_file="$1"
-    local description="$2"
-
-    gpg --batch --show-keys "$key_file" >/dev/null 2>&1 ||
-        die "invalid ${description} signing key"
-}
-
-dearmor_signing_key() {
-    local source_file="$1"
-    local destination_file="$2"
-    local description="$3"
-
-    gpg \
-        --batch \
-        --yes \
-        --dearmor \
-        --output "$destination_file" \
-        "$source_file" || die "failed processing ${description} signing key"
-    validate_signing_key "$destination_file" "$description"
-}
-
 setup_ansible_repo() {
     local source_file
     local ppa="ppa:ansible/ansible"
@@ -201,10 +181,11 @@ setup_vscode_repo() (
     fetch_file \
         "https://packages.microsoft.com/keys/microsoft.asc" \
         "$temporary_dir/microsoft.asc" || die "failed downloading Microsoft signing key"
-    dearmor_signing_key \
+    dearmor_openpgp_key \
         "$temporary_dir/microsoft.asc" \
         "$temporary_dir/microsoft.gpg" \
         "Microsoft"
+    validate_openpgp_keys "$temporary_dir/microsoft.gpg" microsoft "Microsoft"
 
     cat >"$temporary_dir/vscode.sources" <<EOF
 Types: deb
@@ -228,7 +209,7 @@ setup_docker_repo() (
     fetch_file \
         "https://download.docker.com/linux/ubuntu/gpg" \
         "$temporary_dir/docker.asc" || die "failed downloading Docker signing key"
-    validate_signing_key "$temporary_dir/docker.asc" "Docker"
+    validate_openpgp_keys "$temporary_dir/docker.asc" docker "Docker"
 
     cat >"$temporary_dir/docker.sources" <<EOF
 Types: deb
@@ -255,10 +236,17 @@ setup_opentofu_repo() (
     fetch_file \
         "https://packages.opentofu.org/opentofu/tofu/gpgkey" \
         "$temporary_dir/opentofu-repo.asc" || die "failed downloading OpenTofu repository signing key"
-    validate_signing_key "$temporary_dir/opentofu.gpg" "OpenTofu archive"
-    dearmor_signing_key \
+    validate_openpgp_keys \
+        "$temporary_dir/opentofu.gpg" \
+        opentofu-archive \
+        "OpenTofu archive"
+    dearmor_openpgp_key \
         "$temporary_dir/opentofu-repo.asc" \
         "$temporary_dir/opentofu-repo.gpg" \
+        "OpenTofu repository"
+    validate_openpgp_keys \
+        "$temporary_dir/opentofu-repo.gpg" \
+        opentofu-repository \
         "OpenTofu repository"
 
     cat >"$temporary_dir/opentofu.list" <<EOF
@@ -279,10 +267,11 @@ setup_hashicorp_repo() (
     fetch_file \
         "https://apt.releases.hashicorp.com/gpg" \
         "$temporary_dir/hashicorp.asc" || die "failed downloading HashiCorp signing key"
-    dearmor_signing_key \
+    dearmor_openpgp_key \
         "$temporary_dir/hashicorp.asc" \
         "$temporary_dir/hashicorp.gpg" \
         "HashiCorp"
+    validate_openpgp_keys "$temporary_dir/hashicorp.gpg" hashicorp "HashiCorp"
 
     cat >"$temporary_dir/hashicorp.list" <<EOF
 deb [arch=${ARCH} signed-by=${SYSTEM_KEYRING_DIR}/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com ${UBUNTU_CODENAME} main
