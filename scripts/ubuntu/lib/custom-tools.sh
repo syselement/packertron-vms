@@ -30,9 +30,11 @@
 # fetch_file_range, run_as_target_user, install_debian_package,
 # validate_debian_package, validate_zip_archive, validate_tar_gzip_archive,
 # verify_github_asset_digest, fetch_latest_github_asset,
-# install_package_array, install_target_config_file, validate_openpgp_key,
-# validate_openpgp_keyring, dearmor_openpgp_key, validate_repository_source,
-# apt_transaction_record_file.
+# install_package_array, install_target_config_file,
+# validate_repository_source, apt_transaction_record_file. Repository signing
+# keys go through validate_openpgp_keys and dearmor_openpgp_key from
+# lib/openpgp.sh, which 02-provision-system.sh sources as well, so the two
+# scripts trust exactly the same keys.
 # Sourcing only registers function bodies, so definition order across the two
 # files does not matter; every helper is defined before main() runs.
 # Source this file only from 03-customize-system.sh.
@@ -159,10 +161,7 @@ ensure_docker_ctop_repository() (
     fetch_file "https://azlux.fr/repo.gpg" "$temporary_dir/azlux.asc" ||
         die "failed downloading the AZLux repository signing key"
     dearmor_openpgp_key "$temporary_dir/azlux.asc" "$temporary_dir/azlux.gpg" "AZLux"
-    validate_openpgp_key \
-        "$temporary_dir/azlux.gpg" \
-        "AZLux" \
-        "98B824A5FA7D3A10FDB225B7CA548A0A0312D8E6"
+    validate_openpgp_keys "$temporary_dir/azlux.gpg" azlux "AZLux"
 
     cat >"$temporary_dir/azlux.sources" <<EOF
 Types: deb
@@ -215,7 +214,10 @@ ensure_tailscale_repository() (
         "${repository_url}/${CODENAME}.noarmor.gpg" \
         "$temporary_dir/tailscale-archive-keyring.gpg" ||
         die "failed downloading the Tailscale signing key"
-    validate_openpgp_key "$temporary_dir/tailscale-archive-keyring.gpg" "Tailscale"
+    validate_openpgp_keys \
+        "$temporary_dir/tailscale-archive-keyring.gpg" \
+        tailscale \
+        "Tailscale"
 
     cat >"$temporary_dir/tailscale.list" <<EOF
 deb [signed-by=${key_file}] ${repository_url} ${CODENAME} main
@@ -255,8 +257,9 @@ ensure_syncthing_repository() (
         "https://syncthing.net/release-key.gpg" \
         "$temporary_dir/syncthing-archive-keyring.gpg" ||
         die "failed downloading the Syncthing signing key"
-    validate_openpgp_key \
+    validate_openpgp_keys \
         "$temporary_dir/syncthing-archive-keyring.gpg" \
+        syncthing \
         "Syncthing"
 
     cat >"$temporary_dir/syncthing.list" <<EOF
@@ -299,10 +302,7 @@ ensure_helm_repository() (
         "$temporary_dir/helm.asc" ||
         die "failed downloading the Helm repository signing key"
     dearmor_openpgp_key "$temporary_dir/helm.asc" "$temporary_dir/helm.gpg" "Helm"
-    validate_openpgp_key \
-        "$temporary_dir/helm.gpg" \
-        "Helm" \
-        "DDF78C3E6EBB2D2CC223C95C62BA89D07698DBC6"
+    validate_openpgp_keys "$temporary_dir/helm.gpg" helm "Helm"
 
     cat >"$temporary_dir/helm-stable-debian.list" <<EOF
 deb [arch=amd64 signed-by=${key_file}] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main
@@ -354,11 +354,10 @@ ensure_github_cli_repository() (
         "https://cli.github.com/packages/githubcli-archive-keyring.gpg" \
         "$temporary_dir/githubcli-archive-keyring.gpg" ||
         die "failed downloading the GitHub CLI signing key"
-    validate_openpgp_keyring \
+    validate_openpgp_keys \
         "$temporary_dir/githubcli-archive-keyring.gpg" \
-        "GitHub CLI" \
-        "2C6106201985B60E6C7AC87323F3D4EA75716059" \
-        "7F38BBB59D064DBCB3D84D725612B36462313325"
+        github-cli \
+        "GitHub CLI"
 
     cat >"$temporary_dir/github-cli.list" <<EOF
 deb [arch=amd64 signed-by=${key_file}] https://cli.github.com/packages stable main
@@ -409,10 +408,7 @@ ensure_hashicorp_repository() (
     fetch_file "https://apt.releases.hashicorp.com/gpg" "$temporary_dir/hashicorp.asc" ||
         die "failed downloading the HashiCorp repository signing key"
     dearmor_openpgp_key "$temporary_dir/hashicorp.asc" "$temporary_dir/hashicorp.gpg" "HashiCorp"
-    validate_openpgp_keyring \
-        "$temporary_dir/hashicorp.gpg" \
-        "HashiCorp" \
-        "D55C0D1AC78A8D8126CB631CFC9CA96ACA026560"
+    validate_openpgp_keys "$temporary_dir/hashicorp.gpg" hashicorp "HashiCorp"
 
     if ! fetch_file \
         "https://apt.releases.hashicorp.com/dists/${suite}/Release" \
@@ -470,10 +466,10 @@ ensure_opentofu_repository() (
     # Served already dearmored.
     fetch_file "https://get.opentofu.org/opentofu.gpg" "$temporary_dir/opentofu.gpg" ||
         die "failed downloading the OpenTofu package signing key"
-    validate_openpgp_keyring \
+    validate_openpgp_keys \
         "$temporary_dir/opentofu.gpg" \
-        "OpenTofu package" \
-        "E3E6E43D84CB852EADB0051D0C0AF313E5FD9F80"
+        opentofu-archive \
+        "OpenTofu package"
     fetch_file \
         "https://packages.opentofu.org/opentofu/tofu/gpgkey" \
         "$temporary_dir/opentofu-repo.asc" ||
@@ -482,10 +478,10 @@ ensure_opentofu_repository() (
         "$temporary_dir/opentofu-repo.asc" \
         "$temporary_dir/opentofu-repo.gpg" \
         "OpenTofu repository"
-    validate_openpgp_keyring \
+    validate_openpgp_keys \
         "$temporary_dir/opentofu-repo.gpg" \
-        "OpenTofu repository" \
-        "F4AF70F66EAC4337EEECC97407D3DFCD4C61499F"
+        opentofu-repository \
+        "OpenTofu repository"
 
     cat >"$temporary_dir/opentofu.list" <<EOF
 deb [arch=amd64 signed-by=${package_key_file},${repository_key_file}] https://packages.opentofu.org/opentofu/tofu/any/ any main
@@ -534,7 +530,7 @@ ensure_sublime_text_repository() (
     fetch_file \
         "https://download.sublimetext.com/sublimehq-pub.gpg" \
         "$temporary_dir/sublimehq-pub.asc" || die "failed downloading the Sublime Text signing key"
-    validate_openpgp_key "$temporary_dir/sublimehq-pub.asc" "Sublime Text"
+    validate_openpgp_keys "$temporary_dir/sublimehq-pub.asc" sublimetext "Sublime Text"
 
     cat >"$temporary_dir/sublime-text.sources" <<EOF
 Types: deb
@@ -581,7 +577,10 @@ ensure_brave_browser_repository() (
     fetch_file \
         "https://brave-browser-apt-release.s3.brave.com/brave-browser.sources" \
         "$temporary_dir/brave-browser-release.sources" || die "failed downloading the Brave repository definition"
-    validate_openpgp_key "$temporary_dir/brave-browser-archive-keyring.gpg" "Brave"
+    validate_openpgp_keys \
+        "$temporary_dir/brave-browser-archive-keyring.gpg" \
+        brave \
+        "Brave"
     validate_repository_source \
         "$temporary_dir/brave-browser-release.sources" \
         "https://brave-browser-apt-release.s3.brave.com" \
@@ -627,10 +626,10 @@ ensure_claude_desktop_repository() (
         "https://downloads.claude.ai/claude-desktop/key.asc" \
         "$temporary_dir/claude-desktop-archive-keyring.asc" ||
         die "failed downloading the Claude Desktop signing key"
-    validate_openpgp_key \
+    validate_openpgp_keys \
         "$temporary_dir/claude-desktop-archive-keyring.asc" \
-        "Claude Desktop" \
-        "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
+        claude-desktop \
+        "Claude Desktop"
 
     cat >"$temporary_dir/claude-desktop.list" <<EOF
 deb [arch=amd64 signed-by=${key_file}] https://downloads.claude.ai/claude-desktop/apt/stable stable main
@@ -670,7 +669,7 @@ ensure_dbeaver_repository() (
         "https://dbeaver.io/debs/dbeaver.gpg.key" \
         "$temporary_dir/dbeaver.asc" || die "failed downloading the DBeaver signing key"
     dearmor_openpgp_key "$temporary_dir/dbeaver.asc" "$temporary_dir/dbeaver.gpg" "DBeaver"
-    validate_openpgp_key "$temporary_dir/dbeaver.gpg" "DBeaver"
+    validate_openpgp_keys "$temporary_dir/dbeaver.gpg" dbeaver "DBeaver"
 
     cat >"$temporary_dir/dbeaver.list" <<EOF
 deb [signed-by=${key_file}] https://dbeaver.io/debs/dbeaver-ce /
@@ -716,7 +715,7 @@ ensure_mullvad_repository() (
     fetch_file \
         "https://repository.mullvad.net/deb/mullvad-keyring.asc" \
         "$temporary_dir/mullvad-keyring.asc" || die "failed downloading the Mullvad signing key"
-    validate_openpgp_key "$temporary_dir/mullvad-keyring.asc" "Mullvad"
+    validate_openpgp_keys "$temporary_dir/mullvad-keyring.asc" mullvad "Mullvad"
 
     cat >"$temporary_dir/mullvad.list" <<EOF
 deb [signed-by=${key_file} arch=${architecture}] https://repository.mullvad.net/deb/stable stable main
@@ -765,10 +764,10 @@ ensure_mkvtoolnix_repository() (
         "https://mkvtoolnix.download/gpg-pub-moritzbunkus.gpg" \
         "$temporary_dir/gpg-pub-moritzbunkus.gpg" ||
         die "failed downloading the MKVToolNix repository signing key"
-    validate_openpgp_key \
+    validate_openpgp_keys \
         "$temporary_dir/gpg-pub-moritzbunkus.gpg" \
-        "MKVToolNix" \
-        "D9199745B0545F2E8197062B0F92290A445B9007"
+        mkvtoolnix \
+        "MKVToolNix"
 
     cat >"$temporary_dir/mkvtoolnix.download.list" <<EOF
 deb [arch=amd64 signed-by=${key_file}] ${repository_url} ${CODENAME} main
@@ -811,7 +810,7 @@ ensure_typora_repository() (
         "https://downloads.typora.io/typora.gpg" \
         "$temporary_dir/typora.gpg" ||
         die "failed downloading the Typora signing key"
-    validate_openpgp_key "$temporary_dir/typora.gpg" "Typora"
+    validate_openpgp_keys "$temporary_dir/typora.gpg" typora "Typora"
 
     cat >"$temporary_dir/typora.list" <<EOF
 deb [signed-by=${key_file}] https://downloads.typora.io/linux ./

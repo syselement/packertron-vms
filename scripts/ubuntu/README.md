@@ -241,6 +241,55 @@ To reset the state by hand, delete `/var/lib/packertron-bootstrap/revision` and 
 
 ---
 
+## Repository signing keys
+
+Every third-party APT repository either script configures has its signing key checked against a fingerprint recorded in [`lib/openpgp.sh`](lib/openpgp.sh) before the key is installed. Both `02-provision-system.sh` and `03-customize-system.sh` source that file, so the two scripts trust exactly the same keys and `02` needs nothing from `03`.
+
+Two things make this safe to leave alone:
+
+- **A vendor absent from the table is a hard failure.** Adding a repository without recording its key fails the run with `no signing key pinned for <vendor>`, rather than accepting whatever the URL serves.
+- **Every primary key in a keyring is checked, not just the first.** Sublime Text and Brave each ship three keys, and a key appended after the first would otherwise be able to sign the repository.
+
+Most of these vendors publish no fingerprint anywhere, so the recorded values were read from the keys they serve. That detects a key that *changes*; it cannot detect a key that was already wrong. `scripts/check-pins.sh` re-reads every key weekly and reports any that no longer matches, because a rotation nobody announces gives no other warning.
+
+### Updating a fingerprint the vendor rotated
+
+The weekly **Watch pins** issue lists a rotated key as `behind`, with the pinned and current values side by side:
+
+```text
+behind   mullvad signing key    A1198702    7C1B2E4F    scripts/ubuntu/lib/openpgp.sh
+```
+
+Only the first eight characters are shown; the full value is in the table. To update one:
+
+```bash
+# 1. Read the key the vendor serves now, independently of the scripts.
+curl --fail --show-error --location https://repository.mullvad.net/deb/mullvad-keyring.asc |
+    gpg --batch --show-keys --with-colons |
+    awk -F: '$1 == "pub" { p = 1; next } $1 == "fpr" && p { print toupper($10); p = 0 }'
+
+# 2. Confirm it, ideally from a different network, and against the vendor's
+#    own announcement if they published one.
+
+# 3. Add the new fingerprint to lib/openpgp.sh beside the old one.
+# 4. Confirm nothing else drifted, and that the table still agrees with itself.
+scripts/check-pins.sh
+bats scripts/ubuntu/tests/openpgp.bats
+```
+
+Keep **both** fingerprints on the line while the vendor is signing with either. Several fingerprints separated by spaces are all accepted, so a rotation needs no downtime and no coordination - drop the old one once the vendor has stopped using it.
+
+A fingerprint that is pinned but not currently served is **not** drift, and is not reported as such: that is what an overlap looks like, and what a vendor serving one key per file looks like when more than one is pinned. `microsoft` is the live example - Microsoft publishes [`microsoft.asc`](https://packages.microsoft.com/keys/) (`BE1229CF`, signing the repositories that already existed, including the VS Code one) and `microsoft-2025.asc` (`F748182B`, for repositories created from spring 2025, where SHA1 is refused) as separate files, so both are pinned and whichever one is fetched passes. Only a *served* key that nothing pins needs attention, because that is the one a provisioning run would refuse.
+
+Two rules worth keeping:
+
+- **Never copy the new fingerprint out of the issue.** The issue reports what the key *is*, which is the same value an attacker who swapped the key would produce. Read it from the vendor, and treat an unannounced rotation as suspicious until the vendor confirms it.
+- **Keep the URL in the table matching the one the script fetches.** They are separate on purpose - the scripts' request carries headers and retries the table cannot express - and `openpgp.bats` fails if they drift apart.
+
+Adding a repository is the same shape: one entry in `OPENPGP_FINGERPRINTS`, one in `OPENPGP_KEY_URLS`, and no code change.
+
+---
+
 ## How to use these scripts
 
 Pick the entry point, not the individual script. Each row is a complete way to build a machine; do not mix two of them on the same host.

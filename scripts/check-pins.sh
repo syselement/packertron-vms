@@ -189,6 +189,100 @@ check_ci_linters() {
     [[ -z "$pinned" ]] || record "zizmor (CI)" "$pinned" "${latest#v}" ".github/workflows/template-checks.yml"
 }
 
+# record with the verdict already decided, for checks that compare rather than
+# order: a fingerprint does not sort, so version_gt means nothing for one.
+record_verdict() {
+    local state="$1" what="$2" expected="$3" actual="$4" where="$5"
+
+    case "$state" in
+        unknown) lookup_failures=$((lookup_failures + 1)) ;;
+        behind) behind=$((behind + 1)) ;;
+    esac
+    rows+=("${state}|${what}|${expected}|${actual}|${where}")
+}
+
+# unpinned_served_keys <vendor> <fingerprint>...; the served fingerprints that
+# nothing pins for that vendor, as 8-digit prefixes, empty when all are
+# pinned. Separate from the check below so the rule can be tested without
+# reaching the network; scripts/ubuntu/tests/openpgp.bats covers it.
+unpinned_served_keys() {
+    local vendor="$1" fingerprint unpinned=""
+    shift
+
+    for fingerprint in "$@"; do
+        [[ " ${OPENPGP_FINGERPRINTS[$vendor]^^} " == *" ${fingerprint^^} "* ]] ||
+            unpinned+="${unpinned:+,}${fingerprint:0:8}"
+    done
+    printf '%s' "$unpinned"
+}
+
+# Re-read every repository signing key and report any key being served that
+# lib/openpgp.sh does not pin. Most of these vendors publish no fingerprint
+# anywhere and announce no rotation, so this weekly read is the only warning
+# before a rotated key fails a provisioning run.
+#
+# A pinned fingerprint that is *not* currently served is not drift: that is
+# what a rotation overlap looks like while both keys are valid, and what a
+# vendor serving one key per file looks like when more than one is pinned -
+# Microsoft publishes microsoft.asc and microsoft-2025.asc separately. Only a
+# served key that nothing pins needs attention, because that is the one a
+# provisioning run would refuse.
+#
+# Only the first 8 hex digits are reported: enough to see which key it is,
+# short enough for the table, and the full value is in lib/openpgp.sh.
+check_signing_keys() {
+    local library="$REPO_ROOT/scripts/ubuntu/lib/openpgp.sh"
+    local vendor url expected actual fingerprint key_file state temporary_dir unpinned
+    local -a served=()
+
+    [[ -f "$library" ]] || return 0
+    # SCRIPTDIR, so the path resolves wherever this is run from.
+    # shellcheck source-path=SCRIPTDIR source=ubuntu/lib/openpgp.sh
+    . "$library"
+
+    temporary_dir="$(mktemp -d)"
+    trap 'rm -rf -- "$temporary_dir"' RETURN
+
+    for vendor in $(printf '%s\n' "${!OPENPGP_FINGERPRINTS[@]}" | sort); do
+        # shellcheck disable=SC2086 # one fingerprint per word is the point
+        expected="$(printf '%s\n' ${OPENPGP_FINGERPRINTS[$vendor]} | sort | cut -c1-8 | paste -sd, -)"
+
+        url="${OPENPGP_KEY_URLS[$vendor]:-}"
+        if [[ -z "$url" ]]; then
+            record_verdict unknown "${vendor} signing key" "$expected" \
+                "no URL recorded" "scripts/ubuntu/lib/openpgp.sh"
+            continue
+        fi
+        # Tailscale serves one key per codename; any supported series answers.
+        url="${url/@CODENAME@/noble}"
+
+        key_file="$temporary_dir/$vendor.key"
+        if ! fetch --output "$key_file" "$url" 2>/dev/null; then
+            record_verdict unknown "${vendor} signing key" "$expected" \
+                "fetch failed" "scripts/ubuntu/lib/openpgp.sh"
+            continue
+        fi
+
+        mapfile -t served < <(openpgp_keyring_fingerprints "$key_file")
+        if ((${#served[@]} == 0)); then
+            record_verdict unknown "${vendor} signing key" "$expected" \
+                "not a keyring" "scripts/ubuntu/lib/openpgp.sh"
+            continue
+        fi
+
+        unpinned="$(unpinned_served_keys "$vendor" "${served[@]}")"
+        if [[ -n "$unpinned" ]]; then
+            state="behind"
+            actual="unpinned: ${unpinned}"
+        else
+            state="current"
+            actual="$(printf '%s\n' "${served[@]}" | sort | cut -c1-8 | paste -sd, -)"
+        fi
+        record_verdict "$state" "${vendor} signing key" "$expected" "$actual" \
+            "scripts/ubuntu/lib/openpgp.sh"
+    done
+}
+
 print_report() {
     local row state what pinned latest where
 
@@ -226,6 +320,7 @@ main() {
     check_plugin_bound hashicorp/packer-plugin-vagrant 2.0.0 "hashicorp/vagrant plugin"
     check_opentofu_provider
     check_ci_linters
+    check_signing_keys
 
     print_report
     ((lookup_failures == 0)) || exit 2

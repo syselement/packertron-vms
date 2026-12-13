@@ -93,7 +93,7 @@ setup() {
   fetch_file() {
     printf 'test signing key\n' > "$2"
   }
-  validate_signing_key() {
+  validate_openpgp_keys() {
     return 0
   }
 
