@@ -214,6 +214,7 @@ readonly -a DESKTOP_PACKAGES=(
 )
 
 readonly -a FLATPAK_PACKAGES=(
+    com.bilingify.readest
     com.bitwarden.desktop
     com.obsproject.Studio
     de.swsnr.turnon
