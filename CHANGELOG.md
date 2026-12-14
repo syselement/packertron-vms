@@ -1,3 +1,12 @@
+## [1.3.1](https://github.com/syselement/packertron-vms/compare/v1.3.0...v1.3.1) (2026-12-14)
+
+
+### Reverts
+
+* Revert "feat(ubuntu): add foliate to common packages list" ([3095aab](https://github.com/syselement/packertron-vms/commit/3095aabb95792e55656836614ebd949e996e446b))
+
+
+
 # [1.3.0](https://github.com/syselement/packertron-vms/compare/v1.2.0...v1.3.0) (2026-12-14)
 
 
