@@ -1,3 +1,12 @@
+# [1.3.0](https://github.com/syselement/packertron-vms/compare/v1.2.0...v1.3.0) (2026-12-14)
+
+
+### Features
+
+* **ubuntu:** add foliate to common packages list ([02fe80d](https://github.com/syselement/packertron-vms/commit/02fe80dc633e276e680c254bb36722dd4df55741))
+
+
+
 # [1.2.0](https://github.com/syselement/packertron-vms/compare/v1.1.1...v1.2.0) (2026-12-13)
 
 
