@@ -1,3 +1,12 @@
+# [1.4.0](https://github.com/syselement/packertron-vms/compare/v1.3.1...v1.4.0) (2026-12-14)
+
+
+### Features
+
+* **ubuntu:** add Readest to Flatpak packages list ([d802977](https://github.com/syselement/packertron-vms/commit/d802977a4a9819c17f127e330959242955fb4722))
+
+
+
 ## [1.3.1](https://github.com/syselement/packertron-vms/compare/v1.3.0...v1.3.1) (2026-12-14)
 
 
