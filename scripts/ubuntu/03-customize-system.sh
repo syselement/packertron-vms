@@ -90,7 +90,6 @@ readonly -a COMMON_PACKAGES=(
     fd-find
     ffmpeg
     fio
-    foliate
     fontconfig
     gdu
     gh
