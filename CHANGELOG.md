@@ -1,3 +1,12 @@
+# [1.5.0](https://github.com/syselement/packertron-vms/compare/v1.4.0...v1.5.0) (2026-12-18)
+
+
+### Features
+
+* **ubuntu:** add ClamAV and Lynis to common packages and ClamUI to Flatpak packages ([0d703f0](https://github.com/syselement/packertron-vms/commit/0d703f06a2a72440fb2cd57203d092bc1900e7d3))
+
+
+
 # [1.4.0](https://github.com/syselement/packertron-vms/compare/v1.3.1...v1.4.0) (2026-12-14)
 
 
