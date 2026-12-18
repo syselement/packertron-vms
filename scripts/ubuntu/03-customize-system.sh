@@ -81,6 +81,9 @@ readonly -a COMMON_PACKAGES=(
     bats
     btop
     build-essential
+    clamav
+    clamav-daemon
+    clamav-freshclam
     cloud-init
     cockpit
     docker-ctop
@@ -105,6 +108,7 @@ readonly -a COMMON_PACKAGES=(
     jq
     libxml2-utils
     lm-sensors
+    lynis
     nano
     net-tools
     nload
@@ -219,6 +223,7 @@ readonly -a FLATPAK_PACKAGES=(
     com.obsproject.Studio
     de.swsnr.turnon
     io.ente.auth
+    io.github.linx_systems.ClamUI
     io.github.sigmasd.pingmonitor
     it.mijorus.smile
     org.cryptomator.Cryptomator
